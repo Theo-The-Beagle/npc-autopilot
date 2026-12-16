@@ -47,6 +47,7 @@ export class TurnState {
     this.pausedMove = false; // Set when pausing the game stopped our move part-way (see onPauseGame).
     this.saveWait = null;   // While waiting for a target's saving throw: what we're waiting for (see waitForSave).
     this.onWaiting = null;  // Set by turns.js: called to show "waiting for the save" on the card.
+    this.digitalSave = null; // Actor uuid whose save the autopilot is rolling itself (a GM-owned target).
   }
 
   /** The Combat document, looked up fresh each time. */
@@ -479,8 +480,15 @@ export async function waitForSave(state, targetDoc, info) {
       const speaker = ChatMessage.getSpeaker({ actor, token: targetDoc });
       const system = { ...(info.activity?.messageSources ?? {}) };
       if ( info.origin ) system.origin = info.origin;
-      const rolls = await actor.rollSavingThrow({ ability: info.ability, target: info.dc }, { configure: false },
-        { data: { speaker, system } });
+      // It's the autopilot's roll, so "Roll NPC dice digitally" covers it too (onPostRollConfiguration).
+      state.digitalSave = actor.uuid;
+      let rolls;
+      try {
+        rolls = await actor.rollSavingThrow({ ability: info.ability, target: info.dc }, { configure: false },
+          { data: { speaker, system } });
+      } finally {
+        state.digitalSave = null;
+      }
       // onSaveMessage normally catches it; this is a fallback in case the message didn't go through.
       const roll = rolls?.[0];
       if ( roll && state.saveWait === wait ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed",
@@ -585,7 +593,10 @@ async function announce(tokenDoc, key) {
 export function onPostRollConfiguration(rolls, config) {
   const state = runner.state;
   if ( !state?.executing || !game.settings.get(MODULE_ID, "digitalDice") ) return;
-  if ( config?.subject?.actor?.uuid !== state.actor?.uuid ) return; // Only this NPC's own rolls.
+  // Only this NPC's own rolls, and a save the autopilot is rolling for a GM-owned target (never a player's roll).
+  // dnd5e 6.1.1: an actor's saving throw has config.subject = the actor; an activity's roll has the activity.
+  const uuid = config?.subject?.actor?.uuid ?? config?.subject?.uuid;
+  if ( (uuid !== state.actor?.uuid) && (!state.digitalSave || (uuid !== state.digitalSave)) ) return;
   for ( const roll of rolls ) {
     const evaluate = roll.evaluate;
     roll.evaluate = function(options={}) {
