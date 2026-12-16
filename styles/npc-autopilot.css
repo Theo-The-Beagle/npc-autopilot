@@ -70,5 +70,5 @@
 .npca-options .npca-std .content-link { margin-right: 4px; }
 .npca-options .npca-std-text { opacity: 0.8; }
 /* Long lists scroll inside the window instead of running off the screen. Resizing the window sets its own height. */
-.npca-options .window-content { max-height: 75vh; overflow-y: auto; }
-.npca-options:not([style*="height: auto"]) .window-content { max-height: none; }
+#npca-player-options { max-height: 85vh; }
+#npca-player-options .window-content { overflow-y: auto; }
