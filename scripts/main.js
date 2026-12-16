@@ -15,6 +15,7 @@ import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
+import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -71,6 +72,17 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "proneRangedDisadvantage", {
     name: "NPCAUTOPILOT.Settings.ProneRanged.Name",
     hint: "NPCAUTOPILOT.Settings.ProneRanged.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
+  // Legendary resistance: when a creature the autopilot plays fails a save, it decides whether to succeed instead
+  // (Auto), or a card asks the GM (Confirm). Off by default.
+  game.settings.register(MODULE_ID, "legendaryResistance", {
+    name: "NPCAUTOPILOT.Settings.LegendaryResistance.Name",
+    hint: "NPCAUTOPILOT.Settings.LegendaryResistance.Hint",
     scope: "world",
     config: true,
     type: Boolean,
@@ -263,6 +275,7 @@ Hooks.on("renderTokenHUD", onRenderTokenHUD);
 Hooks.on("renderChatMessageHTML", (message, html) => {
   bindCardButtons(message, html, onCardAction);
   updateAreaPreview(message); // Area plans: show the template on the canvas while the card waits.
+  bindResistButtons(message, html); // Legendary resistance cards (resistance.js).
 });
 Hooks.on("canvasTearDown", clearAreaPreview); // Changing scene: the preview belongs to the old canvas.
 
@@ -311,7 +324,9 @@ Hooks.on("pauseGame", onPauseGame);       // Pausing the game pauses an autopilo
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
 
 // Save spells: the target's saving throw arriving in chat (from the spell card, a sheet, or a roll request).
-Hooks.on("createChatMessage", onSaveMessage);
+// A legendary creature's failed save: use legendary resistance? (resistance.js; the saves the autopilot is waiting on
+// are handled inside onSaveMessage.)
+Hooks.on("createChatMessage", message => onSaveForResistance(message, onSaveMessage(message)));
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 

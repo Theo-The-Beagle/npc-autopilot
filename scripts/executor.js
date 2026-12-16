@@ -16,6 +16,7 @@
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
  */
 import { MODULE_ID, FLAGS, t, wait } from "./constants.js";
+import { resistanceCandidate, decideResistance } from "./resistance.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { isDowned } from "./snapshot.js";
 
@@ -976,8 +977,9 @@ export async function waitForSaves(state, targetDocs, info, onSettled) {
         state.digitalSave = null;
       }
       // onSaveMessage normally catches it; this is a fallback in case the message didn't go through.
+      // (Not while a legendary resistance is being decided for it: that settles it.)
       const roll = rolls?.[0];
-      if ( roll ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed", total: roll.total, by: "roll" }, w.tokenId);
+      if ( roll && !state.saveWaits.get(w.tokenId)?.deciding ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed", total: roll.total, by: "roll" }, w.tokenId);
     }
     // Still waiting on someone (a player): say so on the card, with the GM's buttons.
     await showWaiting();
@@ -1013,14 +1015,17 @@ export function settleSave(state, outcome, tokenId=null) {
  * A dnd5e 6.1.1 save message has type "save", system.ability (the ability rolled) and the speaker of the creature
  * that rolled. We match the creature (by token, or by actor for a linked character) and the ability; whether it
  * came from the chat card or anywhere else doesn't matter. Success is the roll's total against the DC.
+ * A failed save by a legendary creature the autopilot plays waits for its legendary resistance to be decided
+ * (resistance.js); a resisted save counts as saved.
  * @param {ChatMessage} message
+ * @returns {boolean}  Whether it was a save the autopilot was waiting for.
  */
 export function onSaveMessage(message) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !game.user.isActiveGM ) return false;
   const state = runner.state;
-  if ( !state?.saveWaits?.size || (message.type !== "save") ) return;
+  if ( !state?.saveWaits?.size || (message.type !== "save") ) return false;
   const roll = message.rolls?.[0];
-  if ( !roll ) return;
+  if ( !roll ) return false;
   const speaker = message.speaker ?? {};
   for ( const wait of state.saveWaits.values() ) {
     if ( message.system?.ability !== wait.ability ) continue;
@@ -1028,9 +1033,18 @@ export function onSaveMessage(message) {
       || ((speaker.actor === wait.actorId) && (!speaker.token || !!game.actors.get(wait.actorId)?.prototypeToken?.actorLink));
     if ( !same ) continue;
     if ( (message.timestamp ?? Date.now()) < wait.since - 1000 ) continue; // An old save, not this one.
-    settleSave(state, { result: roll.total >= wait.dc ? "saved" : "failed", total: roll.total, by: "roll" }, wait.tokenId);
-    return;
+    const failed = roll.total < wait.dc;
+    const candidate = failed ? resistanceCandidate(message) : null;
+    if ( candidate ) {
+      wait.deciding = true;
+      decideResistance(message, candidate).then(resisted => settleSave(state,
+        { result: resisted ? "saved" : "failed", total: roll.total, by: "roll", resisted }, wait.tokenId));
+      return true;
+    }
+    settleSave(state, { result: failed ? "failed" : "saved", total: roll.total, by: "roll" }, wait.tokenId);
+    return true;
   }
+  return false;
 }
 
 /**

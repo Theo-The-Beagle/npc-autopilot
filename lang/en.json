@@ -98,6 +98,10 @@
       "LegendaryActions": {
         "Name": "Legendary actions",
         "Hint": "Creatures on Confirm or Auto that have legendary actions take one at the end of other creatures' turns (only the ones that attack, cast a damaging spell or make creatures save: tail and wing attacks, Pounce, Fiery Rays). Confirm: a card asks first, and the next turn waits for it. Off: you use them yourself."
+      },
+      "LegendaryResistance": {
+        "Name": "Legendary resistance",
+        "Hint": "When a creature on Confirm or Auto fails a saving throw and has Legendary Resistance left, the autopilot weighs whether to succeed instead. Auto: it decides and says so in chat. Confirm (or a save it can't read): a card gives its advice with Resist / Accept buttons. Off: you use dnd5e's Resist button yourself."
       }
     },
     "Reason": {
@@ -408,6 +412,29 @@
       "Yourself": "yourself",
       "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>.",
       "BonusHealSelf": "Bonus action: {heal}."
+    },
+    "Resist": {
+      "Title": "Legendary Resistance ({left} left)",
+      "Failed": "It failed a saving throw. Use Legendary Resistance to succeed instead?",
+      "AdviceUse": "Advice: resist.",
+      "AdviceKeep": "Advice: keep it.",
+      "Resist": "Resist",
+      "Accept": "Accept the failure",
+      "Used": "{name} uses Legendary Resistance: the failed save becomes a success ({left} left).",
+      "WhyConcentration": "It keeps its concentration.",
+      "WhyLastConcentration": "Its last use: not worth it to keep concentration.",
+      "WhyUnknown": "The autopilot can't tell what this save is for.",
+      "WhyEffect": "Failing means suffering {source}'s effect.",
+      "WhyLethal": "Failing {source} would likely drop it to 0 HP (about {full} damage, {hp} HP left).",
+      "WhyBig": "Saving spares it about {spared} damage from {source} ({hp} HP left).",
+      "WhySmall": "Saving only spares about {spared} damage from {source} ({hp} HP left): keep it for something worse.",
+      "WhyLast": "Its last use: keep it unless failing would drop it or cost it more than damage (about {spared} spared).",
+      "WhyNoGain": "Saving wouldn't change anything ({source} does the same either way).",
+      "Status": {
+        "resisted": "Resisted: the save is now a success.",
+        "accepted": "Failure accepted.",
+        "gone": "The save or the creature is no longer there."
+      }
     }
   }
 }
