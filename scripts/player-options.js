@@ -93,7 +93,7 @@ export function conditionState(tokenDoc, enemies) {
 
   if ( self.cantAct ) note(self.cantAct, "CantAct");
   if ( self.prone ) {
-    const cost = Math.floor(speed / 2);
+    const cost = speed / 2; // Exactly half (12.5 ft for a speed of 25), as the rule says.
     if ( speed > 0 ) note("prone", "Prone", { cost, units: tokenDoc.parent?.grid.units ?? "ft" });
     else note("prone", "ProneStuck");
   }
@@ -381,7 +381,9 @@ export function standardActions() {
     key,
     uuid: CONFIG.DND5E.rules[key] ?? null,
     name: t(`NPCAUTOPILOT.Std.${key}.Name`),
-    text: t(`NPCAUTOPILOT.Std.${key}.${modern ? "Text2024" : "Text"}`) || t(`NPCAUTOPILOT.Std.${key}.Text`)
+    // A 2024 wording where the rule changed, else the one wording for both.
+    text: (modern && game.i18n.has(`NPCAUTOPILOT.Std.${key}.Text2024`)) ? t(`NPCAUTOPILOT.Std.${key}.Text2024`)
+      : t(`NPCAUTOPILOT.Std.${key}.Text`)
   }));
 }
 
