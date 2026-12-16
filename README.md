@@ -25,3 +25,8 @@ Players always roll their own saving throws; the module never rolls one for them
 | Log Auto turns in chat | On | GM-only card after each Auto turn |
 | Roll NPC dice digitally | On | If you use manual dice entry, the autopilot's own rolls skip it (your dice setting isn't changed) |
 | Apply damage on a hit | On | Off: the damage card waits for you to apply it |
+
+Critical hits use dnd5e's own rules, so the autopilot crits the same way your players do. To change how crits are
+rolled, use **Game Settings → Configure Settings → D&D Fifth Edition → Combat Configuration → Critical Damage**:
+"Maximize Dice" adds the extra dice at their maximum instead of rolling them, and "Multiply Modifiers" adds the
+flat bonus again. With both on, a 1d8 + 1 crit becomes 1d8 + 8 + 2.
