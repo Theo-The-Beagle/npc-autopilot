@@ -66,7 +66,8 @@ function guessTactics(actor) {
   if ( !actor ) return TACTICS.BRUTE;
   const attacks = [...listAttacks(actor), ...listSpells(actor)];
   const best = type => Math.max(0, ...attacks.filter(a => a.type === type).map(a => a.avgDamage));
-  const ranged = best("ranged");
+  // "Melee or ranged" attacks (2024 Arcane Burst) count as ranged too.
+  const ranged = Math.max(best("ranged"), ...attacks.filter(a => a.dual).map(a => a.avgDamage));
   if ( !(ranged > 0) || (ranged < best("melee")) ) return TACTICS.BRUTE;
   // A spellcaster: it has spells, or (2024 stat blocks) a feature that casts them.
   const caster = actor.items.some(i => (i.type === "spell")

@@ -336,7 +336,10 @@ async function makeAttack(state, attack, targetDoc, delay) {
     // Disadvantage (long range, or an enemy next to the archer) goes in as a roll option: dnd5e doesn't work
     // these out itself.
     const modes = (item.system.attackModes ?? []).map(m => m.value).filter(Boolean);
-    attackMode = attack.mode === "thrown" ? "thrown" : modes.find(m => !m.startsWith("thrown"));
+    // A "melee or ranged" attack (2024 Arcane Burst) used at range takes dnd5e's "ranged" mode.
+    attackMode = attack.mode === "thrown" ? "thrown"
+      : ((attack.mode === "ranged") && modes.includes("ranged")) ? "ranged"
+        : modes.find(m => !m.startsWith("thrown") && (m !== "ranged")) ?? modes.find(m => !m.startsWith("thrown"));
     const config = {};
     if ( attackMode ) config.attackMode = attackMode;
     if ( scaling ) config.scaling = scaling;
