@@ -1,0 +1,152 @@
+/**
+ * NPC Autopilot: start-up.
+ *
+ * This file only registers things with Foundry and connects hooks to the code that handles them:
+ *   init  -> world settings, the hotkey
+ *   hooks -> the toggle button in the token controls, the Token HUD robot, the approval card buttons,
+ *            the combat turn hook, and the "GM stepped in" checks.
+ */
+import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
+import { onRenderTokenHUD } from "./token-config.js";
+import { bindCardButtons } from "./approval-card.js";
+import {
+  isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreUseActivity
+} from "./turns.js";
+import { runner, onPostRollConfiguration } from "./executor.js";
+
+/* -------------------------------------------- */
+/*  init: settings and hotkey                    */
+/* -------------------------------------------- */
+
+Hooks.once("init", () => {
+  // World settings (Game Settings > Configure Settings > NPC Autopilot). GM-only to change.
+  game.settings.register(MODULE_ID, "defaultMode", {
+    name: "NPCAUTOPILOT.Settings.DefaultMode.Name",
+    hint: "NPCAUTOPILOT.Settings.DefaultMode.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      [MODES.OFF]: "NPCAUTOPILOT.Mode.off",
+      [MODES.CONFIRM]: "NPCAUTOPILOT.Mode.confirm",
+      [MODES.AUTO]: "NPCAUTOPILOT.Mode.auto"
+    },
+    default: MODES.OFF
+  });
+
+  game.settings.register(MODULE_ID, "stepDelay", {
+    name: "NPCAUTOPILOT.Settings.StepDelay.Name",
+    hint: "NPCAUTOPILOT.Settings.StepDelay.Hint",
+    scope: "world",
+    config: true,
+    type: Number,
+    range: { min: 0, max: 3000, step: 100 },
+    default: 700
+  });
+
+  game.settings.register(MODULE_ID, "logCards", {
+    name: "NPCAUTOPILOT.Settings.LogCards.Name",
+    hint: "NPCAUTOPILOT.Settings.LogCards.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, "applyDamage", {
+    name: "NPCAUTOPILOT.Settings.ApplyDamage.Name",
+    hint: "NPCAUTOPILOT.Settings.ApplyDamage.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  game.settings.register(MODULE_ID, "digitalDice", {
+    name: "NPCAUTOPILOT.Settings.DigitalDice.Name",
+    hint: "NPCAUTOPILOT.Settings.DigitalDice.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
+  // Hotkey: Ctrl+Alt+N toggles the autopilot for the scene on screen. Rebindable in Configure Controls.
+  // Keybindings must be registered during init (Foundry throws if you try later).
+  game.keybindings.register(MODULE_ID, "toggle", {
+    name: "NPCAUTOPILOT.Keybinding.Name",
+    hint: "NPCAUTOPILOT.Keybinding.Hint",
+    editable: [{ key: "KeyN", modifiers: ["Control", "Alt"] }],
+    restricted: true, // GM only.
+    onDown: () => {
+      if ( canvas.scene ) setSceneOn(canvas.scene, !isSceneOn(canvas.scene));
+      return true;
+    }
+  });
+});
+
+Hooks.once("ready", () => {
+  if ( game.system.id !== "dnd5e" ) ui.notifications.error(t("NPCAUTOPILOT.WrongSystem"));
+});
+
+/* -------------------------------------------- */
+/*  On/off toggle in the left-hand token controls */
+/* -------------------------------------------- */
+
+/**
+ * Hook: getSceneControlButtons(controls). In Foundry 14 `controls` is an object keyed by control name, and each
+ * control's `tools` is an object keyed by tool name. A tool with `toggle: true` lights up while `active`.
+ */
+Hooks.on("getSceneControlButtons", controls => {
+  const tokens = controls.tokens;
+  if ( !tokens ) return;
+  tokens.tools.npcAutopilot = {
+    name: "npcAutopilot",
+    order: Object.keys(tokens.tools).length,
+    title: "NPCAUTOPILOT.Toggle.Title",
+    icon: "fa-solid fa-robot",
+    toggle: true,
+    active: isSceneOn(canvas.scene),
+    visible: game.user.isGM,
+    onChange: (event, active) => {
+      if ( active !== isSceneOn(canvas.scene) ) setSceneOn(canvas.scene, active);
+    }
+  };
+});
+
+/**
+ * When the scene flag changes (button, hotkey, or another GM), redraw the controls so the button shows the right
+ * state, and if it was switched off, stop a turn in progress at once.
+ */
+Hooks.on("updateScene", (scene, changes) => {
+  const flagPath = `flags.${MODULE_ID}.${FLAGS.SCENE_ENABLED}`;
+  if ( !foundry.utils.hasProperty(changes, flagPath) ) return;
+  if ( scene === canvas.scene ) ui.controls.render({ reset: true });
+  if ( !isSceneOn(scene) && game.user.isActiveGM ) stopOnScene(scene);
+});
+
+/* -------------------------------------------- */
+/*  Token HUD, approval cards                    */
+/* -------------------------------------------- */
+
+Hooks.on("renderTokenHUD", onRenderTokenHUD);
+
+Hooks.on("renderChatMessageHTML", (message, html) => bindCardButtons(message, html, onCardAction));
+
+/* -------------------------------------------- */
+/*  Combat                                       */
+/* -------------------------------------------- */
+
+Hooks.on("combatTurnChange", onCombatTurnChange);
+
+// Combat ended or deleted: let go of the turn in progress.
+Hooks.on("deleteCombat", combat => {
+  if ( runner.state?.combatId === combat.id ) runner.state.stop("turn");
+});
+
+// The GM stepping in during an NPC's turn.
+Hooks.on("moveToken", onMoveToken);
+Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
+
+// "Roll NPC dice digitally": the autopilot's own rolls skip manual dice entry.
+Hooks.on("dnd5e.postRollConfiguration", onPostRollConfiguration);

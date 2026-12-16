@@ -1,0 +1,112 @@
+{
+  "NPCAUTOPILOT": {
+    "Title": "NPC Autopilot",
+    "WrongSystem": "NPC Autopilot only works with the D&D Fifth Edition system.",
+    "Error": "NPC Autopilot couldn't play {name}'s turn; it's yours. See the console (F12) for details.",
+    "TakenOver": "NPC Autopilot: you've taken over {name}'s turn.",
+
+    "Mode": {
+      "off": "Off",
+      "confirm": "Confirm",
+      "auto": "Auto"
+    },
+    "Tactics": {
+      "brute": "Brute",
+      "skirmisher": "Skirmisher",
+      "archer": "Archer",
+      "caster": "Caster",
+      "guardian": "Guardian",
+      "coward": "Coward"
+    },
+
+    "Dialog": {
+      "Mode": "Mode",
+      "ModeHint": "Off: you play it. Confirm: you approve each turn on a card only you can see. Auto: it plays straight away and logs what it did.",
+      "Tactics": "Tactics",
+      "TacticsHint": "Stage 1 plays every profile the same way: nearest enemy, best single melee attack. Profiles start to differ in Stage 2.",
+      "AppliesToMany": "Applies to all {count} selected NPC tokens.",
+      "Save": "Save"
+    },
+
+    "Toggle": {
+      "Title": "NPC Autopilot (Ctrl+Alt+N)",
+      "On": "NPC Autopilot is ON for {scene}.",
+      "Off": "NPC Autopilot is OFF for {scene}."
+    },
+    "Keybinding": {
+      "Name": "Toggle NPC Autopilot",
+      "Hint": "Turns the autopilot on or off for the scene on screen. Turning it off mid-turn stops at once."
+    },
+
+    "Settings": {
+      "DefaultMode": {
+        "Name": "Default mode for hostile tokens",
+        "Hint": "Used for hostile NPC tokens you haven't set with the robot button on the Token HUD. Friendly and neutral tokens default to Off."
+      },
+      "StepDelay": {
+        "Name": "Pause between steps (ms)",
+        "Hint": "How long to wait between moving, attacking, rolling damage and ending the turn, so the table can follow."
+      },
+      "LogCards": {
+        "Name": "Log Auto turns in chat",
+        "Hint": "Post a GM-only card after each Auto turn saying what the NPC did."
+      },
+      "DigitalDice": {
+        "Name": "Roll NPC dice digitally",
+        "Hint": "If you use manual dice entry, the autopilot's own attack and damage rolls skip it and roll digitally. Your dice setting isn't changed, and every other roll still asks as normal."
+      },
+      "ApplyDamage": {
+        "Name": "Apply damage on a hit",
+        "Hint": "Apply damage to the target automatically (resistances and temp HP handled by dnd5e). Off: the damage card waits for you to apply it."
+      }
+    },
+
+    "Reason": {
+      "Nearest": "Why: {target} is the nearest enemy it can reach ({distance} {units} by path).",
+      "GMChoice": "Why: your choice of target ({distance} {units} by path).",
+      "OutOfReach": "Why: no enemy is in reach this turn; {target} is the nearest ({distance} {units} by path).",
+      "NoEnemies": "It can't see any enemies.",
+      "NoRoute": "It can't find a way to any enemy it can see.",
+      "NoMelee": "It has no melee attack it can use, so this turn is yours (ranged and spells come in later stages).",
+      "NotViewed": "Its scene isn't the one on your screen, so it can't plan. View its scene and press Play it, or play it yourself."
+    },
+
+    "Card": {
+      "MoveAttack": "Move {distance} {units} to <strong>{target}</strong>, then <strong>{attack}</strong>.",
+      "Attack": "Attack <strong>{target}</strong> with <strong>{attack}</strong>.",
+      "MoveOnly": "Move {distance} {units} towards <strong>{target}</strong> (can't reach this turn).",
+      "Nothing": "Nothing to do.",
+      "Expect": "{toHit} to hit vs AC {ac} ({chance}%), about {damage} damage on a hit.",
+      "Play": "Play it",
+      "ChangeTarget": "Change target",
+      "HandBack": "I'll play this turn",
+      "Skip": "Skip turn",
+      "TooFar": "too far this turn",
+      "ActiveGMOnly": "Only the active GM can run NPC Autopilot cards."
+    },
+
+    "Status": {
+      "running": "Playing…",
+      "done": "Done.",
+      "handback": "Handed back: this turn is yours.",
+      "skipped": "Turn skipped.",
+      "takenover": "You took over this turn.",
+      "stopped": "Stopped: the autopilot was switched off.",
+      "stale": "This turn is over.",
+      "nothing": "Nothing to do; turn ended."
+    },
+
+    "Log": {
+      "Moved": "Moved {distance} {units}.",
+      "Attack": "{attack}: {total} vs AC {ac}, {outcome}.",
+      "Hit": "hit for {damage} damage (not applied)",
+      "HitApplied": "hit for {damage} damage (applied)",
+      "Miss": "miss",
+      "Crit": "critical",
+      "FellShort": "Couldn't get within reach after moving (terrain or a creature in the way).",
+      "Missing": "The attack or the target had gone.",
+      "UseFailed": "The attack couldn't be used (no uses left?).",
+      "RollFailed": "The roll was cancelled."
+    }
+  }
+}

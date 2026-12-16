@@ -1,0 +1,252 @@
+/**
+ * The turn controller: ties the pieces together.
+ *
+ *   combat tracker moves to an NPC  ->  onCombatTurnChange  ->  buildPlan
+ *       Confirm: post the approval card and wait   (onCardAction handles the buttons)
+ *       Auto:    executePlan, post a log card, end the turn
+ *
+ * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
+ * GM and a Claude session, the turn is only ever played once.
+ */
+import { MODULE_ID, MODES, FLAGS, CANNOT_ACT, t, wait } from "./constants.js";
+import { getMode, isEligible } from "./token-config.js";
+import { isDown } from "./snapshot.js";
+import { buildPlan } from "./planner.js";
+import { runner, TurnState, executePlan, endTurn } from "./executor.js";
+import { postCard, updateCard, STATUS } from "./approval-card.js";
+
+/* -------------------------------------------- */
+/*  The on/off toggle (per scene)                */
+/* -------------------------------------------- */
+
+/** Is the autopilot switched on for this scene? (Off unless the GM turns it on.) */
+export function isSceneOn(scene) {
+  return !!scene?.getFlag(MODULE_ID, FLAGS.SCENE_ENABLED);
+}
+
+/** Switch the autopilot on or off for a scene. Turning it off stops a turn in progress at once (see main.js). */
+export async function setSceneOn(scene, on) {
+  if ( !scene || !game.user.isGM ) return;
+  await scene.setFlag(MODULE_ID, FLAGS.SCENE_ENABLED, !!on);
+  ui.notifications.info(t(on ? "NPCAUTOPILOT.Toggle.On" : "NPCAUTOPILOT.Toggle.Off", { scene: scene.name }));
+}
+
+/* -------------------------------------------- */
+/*  Turn start                                   */
+/* -------------------------------------------- */
+
+/**
+ * Hook: combatTurnChange(combat, prior, current). Foundry 14 calls it on every client after the turn changes;
+ * `prior` and `current` are {round, turn, combatantId, tokenId}.
+ */
+export async function onCombatTurnChange(combat, prior, current) {
+  if ( !game.user.isActiveGM ) return;
+
+  // Whatever the autopilot was doing for the previous turn stops now.
+  const old = runner.state;
+  if ( old && !old.stopped && !old.live ) {
+    old.stop("turn");
+    if ( old.cardId && (game.messages.get(old.cardId)?.getFlag(MODULE_ID, FLAGS.CARD)?.status === STATUS.PENDING) ) {
+      await updateCard(old.cardId, { status: STATUS.STALE });
+    }
+  }
+
+  if ( !combat.started || !current?.combatantId ) return;
+  const combatant = combat.combatants.get(current.combatantId);
+  if ( !combatant ) return;
+
+  // Already handling exactly this turn? (The hook can fire more than once.)
+  const st = runner.state;
+  if ( st && (st.combatId === combat.id) && (st.combatantId === combatant.id) && (st.round === combat.round)
+    && (st.turn === combat.turn) ) return;
+
+  try {
+    await startTurn(combat, combatant);
+  } catch ( err ) {
+    console.error("NPC Autopilot | Turn failed", err);
+    ui.notifications.error(t("NPCAUTOPILOT.Error", { name: combatant.name }));
+    runner.state?.stop("turn");
+  }
+}
+
+/**
+ * Decide whether the autopilot plays this combatant, and start it.
+ */
+async function startTurn(combat, combatant) {
+  const tokenDoc = combatant.token;
+  if ( !tokenDoc || !isEligible(tokenDoc) ) return;        // Not an NPC, or a player owns it.
+  if ( !isSceneOn(tokenDoc.parent) ) return;               // Toggle is off for this scene.
+  const mode = getMode(tokenDoc);
+  if ( mode === MODES.OFF ) return;
+  if ( isDown(combatant) ) return;                         // Defeated or at 0 HP.
+  if ( CANNOT_ACT.some(s => combatant.actor.statuses.has(s)) ) return; // Stunned etc.: the GM handles it.
+
+  const state = new TurnState(combat, combatant);
+  runner.state = state;
+
+  // A short pause so start-of-turn effects from dnd5e and other modules (Combat Booster etc.) settle first.
+  await wait(300);
+  if ( !state.live ) return;
+
+  const plan = buildPlan(tokenDoc, combat);
+
+  if ( mode === MODES.CONFIRM ) {
+    const message = await postCard(plan, { status: STATUS.PENDING, mode });
+    state.cardId = message?.id;
+    return; // Now we wait for a button (onCardAction).
+  }
+
+  // ---- Auto mode ----
+  await runAndLog(state, plan, mode, null);
+}
+
+/**
+ * Carry out a plan, log it on a card (new or existing), and end the turn if it ran to completion.
+ * @param {TurnState} state
+ * @param {object} plan
+ * @param {string} mode
+ * @param {string|null} cardId   Existing card to update (Confirm mode), or null to post a log card (Auto mode).
+ */
+async function runAndLog(state, plan, mode, cardId) {
+  // Nothing to do. If there's simply no-one to fight, end the turn; otherwise leave it with the GM.
+  if ( plan.kind === "none" ) {
+    const endIt = ["NPCAUTOPILOT.Reason.NoEnemies", "NPCAUTOPILOT.Reason.NoRoute", "NPCAUTOPILOT.Reason.OutOfReach"]
+      .includes(plan.reason);
+    if ( cardId ) await updateCard(cardId, { plan, status: endIt ? STATUS.NOTHING : STATUS.HANDBACK });
+    else if ( game.settings.get(MODULE_ID, "logCards") || !endIt ) {
+      await postCard(plan, { status: endIt ? STATUS.NOTHING : STATUS.HANDBACK, mode });
+    }
+    if ( endIt ) await endTurn(state);
+    return;
+  }
+
+  if ( cardId ) await updateCard(cardId, { plan, status: STATUS.RUNNING });
+  const result = await executePlan(state, plan);
+
+  if ( cardId ) await updateCard(cardId, { plan, status: STATUS.DONE, result });
+  else if ( game.settings.get(MODULE_ID, "logCards") || result.stopped ) {
+    const message = await postCard(plan, { status: STATUS.DONE, mode, result });
+    state.cardId = message?.id;
+  }
+
+  // End the turn only if the autopilot finished it. If the GM stepped in, the turn is theirs.
+  if ( !result.stopped && !state.stopped ) await endTurn(state);
+}
+
+/* -------------------------------------------- */
+/*  Card buttons                                 */
+/* -------------------------------------------- */
+
+/**
+ * Called when a GM presses a button on an approval card.
+ * @param {ChatMessage} message
+ * @param {"play"|"target"|"handback"|"skip"} action
+ * @param {string} [targetId]   For "target": the enemy the GM picked.
+ */
+export async function onCardAction(message, action, targetId) {
+  if ( !game.user.isActiveGM ) {
+    ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
+    return;
+  }
+  const card = message.getFlag(MODULE_ID, FLAGS.CARD);
+  const { plan } = card;
+  const combat = game.combats.get(plan.combatId);
+
+  // Is this still that NPC's turn?
+  const current = combat && (combat.combatant?.id === plan.combatantId) && (combat.round === plan.round)
+    && (combat.turn === plan.turn);
+  if ( !current ) {
+    await updateCard(message.id, { status: STATUS.STALE });
+    return;
+  }
+
+  // Find (or, after a page reload, rebuild) the turn state for this card.
+  let state = runner.state;
+  if ( !state || (state.combatantId !== plan.combatantId) || (state.round !== plan.round) || (state.turn !== plan.turn) ) {
+    state = new TurnState(combat, combat.combatant);
+    runner.state = state;
+  }
+  state.cardId = message.id;
+  if ( state.stopped ) {
+    const status = ["moved", "used"].includes(state.stopReason) ? STATUS.TAKEN_OVER : STATUS.STOPPED;
+    await updateCard(message.id, { status });
+    return;
+  }
+
+  const tokenDoc = state.tokenDoc;
+  try {
+    switch ( action ) {
+      case "play": {
+        // Plan again against the same target, from the board as it is now.
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.targetId });
+        await runAndLog(state, fresh, card.mode, message.id);
+        break;
+      }
+      case "target": {
+        // Re-plan against the GM's choice and show it on the same card; nothing happens until Play it.
+        const fresh = buildPlan(tokenDoc, combat, { targetId });
+        await updateCard(message.id, { plan: fresh, status: STATUS.PENDING });
+        break;
+      }
+      case "handback":
+        state.stop("handback");
+        await updateCard(message.id, { status: STATUS.HANDBACK });
+        break;
+      case "skip":
+        state.stop("skip");
+        await updateCard(message.id, { status: STATUS.SKIPPED });
+        await endTurn(state);
+        break;
+    }
+  } catch ( err ) {
+    console.error("NPC Autopilot | Card action failed", err);
+    ui.notifications.error(t("NPCAUTOPILOT.Error", { name: tokenDoc.name }));
+    await updateCard(message.id, { status: STATUS.HANDBACK });
+  }
+}
+
+/* -------------------------------------------- */
+/*  The GM stepping in                           */
+/* -------------------------------------------- */
+
+/**
+ * Hook: moveToken(document, movement, operation, user) (Foundry 14).
+ * If the token is moved during its turn by anything other than the autopilot, the GM has taken over.
+ */
+export function onMoveToken(tokenDoc, movement, operation, user) {
+  const state = runner.state;
+  if ( !state || state.stopped || (tokenDoc.id !== state.tokenDoc.id) ) return;
+  if ( operation?.[MODULE_ID] || (state.moving && user?.isSelf) ) return; // Our own move.
+  takeOver(state, "moved");
+}
+
+/**
+ * Hook: dnd5e.preUseActivity(activity, usageConfig, dialogConfig, messageConfig) (dnd5e 6.1.1).
+ * If one of the NPC's activities is used during its turn and it wasn't us, the GM has taken over.
+ */
+export function onPreUseActivity(activity) {
+  const state = runner.state;
+  if ( !state || state.stopped || state.executing ) return;
+  if ( activity.actor?.uuid !== state.actor?.uuid ) return;
+  takeOver(state, "used");
+}
+
+function takeOver(state, reason) {
+  if ( !state.live ) return;
+  state.stop(reason);
+  ui.notifications.info(t("NPCAUTOPILOT.TakenOver", { name: state.tokenDoc.name }));
+  const card = state.cardId && game.messages.get(state.cardId)?.getFlag(MODULE_ID, FLAGS.CARD);
+  if ( card?.status === STATUS.PENDING ) updateCard(state.cardId, { status: STATUS.TAKEN_OVER });
+}
+
+/**
+ * The toggle was switched off for a scene: stop a turn in progress there straight away.
+ * @param {Scene} scene
+ */
+export function stopOnScene(scene) {
+  const state = runner.state;
+  if ( !state || state.stopped || (state.tokenDoc.parent !== scene) ) return;
+  state.stop("toggle");
+  const card = state.cardId && game.messages.get(state.cardId)?.getFlag(MODULE_ID, FLAGS.CARD);
+  if ( card?.status === STATUS.PENDING ) updateCard(state.cardId, { status: STATUS.STOPPED });
+}

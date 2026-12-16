@@ -1,0 +1,134 @@
+/**
+ * Per-token settings: the robot button on the Token HUD and the small dialog it opens.
+ *
+ * Settings live as flags on the TokenDocument (not the Actor), so two goblins from the same stat block can play
+ * differently, and copying a configured token copies its settings.
+ */
+import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
+
+/* -------------------------------------------- */
+/*  Reading the settings                        */
+/* -------------------------------------------- */
+
+/**
+ * Can the autopilot ever run this token? Only NPC actors that no player owns.
+ * (Requirement from the plan: never take a turn for a creature a player owns.)
+ * @param {TokenDocument} tokenDoc
+ * @returns {boolean}
+ */
+export function isEligible(tokenDoc) {
+  const actor = tokenDoc?.actor;
+  return !!actor && (actor.type === "npc") && !actor.hasPlayerOwner;
+}
+
+/**
+ * The token's effective mode. A token that was never configured falls back to the world setting
+ * "Default mode for hostile tokens" if it is hostile, and to Off otherwise.
+ * @param {TokenDocument} tokenDoc
+ * @returns {"off"|"confirm"|"auto"}
+ */
+export function getMode(tokenDoc) {
+  if ( !isEligible(tokenDoc) ) return MODES.OFF;
+  const stored = tokenDoc.getFlag(MODULE_ID, FLAGS.MODE);
+  if ( stored ) return stored;
+  const hostile = tokenDoc.disposition === CONST.TOKEN_DISPOSITIONS.HOSTILE;
+  return hostile ? game.settings.get(MODULE_ID, "defaultMode") : MODES.OFF;
+}
+
+/**
+ * The token's tactics profile (Brute if never set).
+ * @param {TokenDocument} tokenDoc
+ * @returns {string}
+ */
+export function getTactics(tokenDoc) {
+  return tokenDoc.getFlag(MODULE_ID, FLAGS.TACTICS) ?? TACTICS.BRUTE;
+}
+
+/* -------------------------------------------- */
+/*  Token HUD button                            */
+/* -------------------------------------------- */
+
+/**
+ * Hook: renderTokenHUD(app, element, context, options).
+ * In Foundry 14 the Token HUD is an ApplicationV2; `element` is a plain HTMLElement and the
+ * left-hand column of buttons is `.col.left` (see templates/hud/token-hud.hbs in the Foundry install).
+ * @param {foundry.applications.hud.TokenHUD} app
+ * @param {HTMLElement} element
+ */
+export function onRenderTokenHUD(app, element) {
+  if ( !game.user.isGM ) return;
+  const tokenDoc = app.document;
+  if ( !isEligible(tokenDoc) ) return;
+
+  const mode = getMode(tokenDoc);
+  const button = document.createElement("button");
+  button.type = "button";
+  button.classList.add("control-icon", "npc-autopilot-hud", `mode-${mode}`);
+  if ( mode !== MODES.OFF ) button.classList.add("active");
+  const label = `${t("NPCAUTOPILOT.Title")}: ${t(`NPCAUTOPILOT.Mode.${mode}`)}`;
+  button.dataset.tooltip = label;
+  button.setAttribute("aria-label", label);
+  button.innerHTML = `<i class="fa-solid fa-robot" inert></i>`;
+  button.addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    openTokenSettings(tokenDoc);
+  });
+
+  element.querySelector(".col.left")?.append(button);
+}
+
+/* -------------------------------------------- */
+/*  Settings dialog                             */
+/* -------------------------------------------- */
+
+/**
+ * Open the Mode / Tactics dialog for a token. If several eligible tokens are selected and this token is one of
+ * them, the choice is applied to all of them (handy for setting up a pack of zombies in one go).
+ * @param {TokenDocument} tokenDoc
+ */
+export async function openTokenSettings(tokenDoc) {
+  const mode = getMode(tokenDoc);
+  const tactics = getTactics(tokenDoc);
+
+  // Build the two <select> boxes.
+  const option = (value, current, label) =>
+    `<option value="${value}" ${value === current ? "selected" : ""}>${label}</option>`;
+  const modeOptions = Object.values(MODES).map(m => option(m, mode, t(`NPCAUTOPILOT.Mode.${m}`))).join("");
+  const tacticOptions = Object.values(TACTICS).map(p => option(p, tactics, t(`NPCAUTOPILOT.Tactics.${p}`))).join("");
+
+  const selected = canvas.tokens.controlled.map(tk => tk.document).filter(isEligible);
+  const targets = selected.includes(tokenDoc) ? selected : [tokenDoc];
+  const appliesTo = targets.length > 1
+    ? `<p class="hint">${t("NPCAUTOPILOT.Dialog.AppliesToMany", { count: targets.length })}</p>` : "";
+
+  const content = `
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Mode")}</label>
+      <select name="mode">${modeOptions}</select>
+    </div>
+    <p class="hint">${t("NPCAUTOPILOT.Dialog.ModeHint")}</p>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Tactics")}</label>
+      <select name="tactics">${tacticOptions}</select>
+    </div>
+    <p class="hint">${t("NPCAUTOPILOT.Dialog.TacticsHint")}</p>
+    ${appliesTo}`;
+
+  // DialogV2.input resolves to the form's values, or null if the dialog was closed.
+  const data = await foundry.applications.api.DialogV2.input({
+    window: { title: `${t("NPCAUTOPILOT.Title")}: ${tokenDoc.name}`, icon: "fa-solid fa-robot" },
+    content,
+    ok: { label: t("NPCAUTOPILOT.Dialog.Save"), icon: "fa-solid fa-floppy-disk" }
+  });
+  if ( !data ) return;
+
+  // One update per token; flags are written under flags["npc-autopilot"].
+  const updates = targets.map(doc => ({
+    _id: doc.id,
+    [`flags.${MODULE_ID}.${FLAGS.MODE}`]: data.mode,
+    [`flags.${MODULE_ID}.${FLAGS.TACTICS}`]: data.tactics
+  }));
+  await tokenDoc.parent.updateEmbeddedDocuments("Token", updates);
+  if ( canvas.tokens.hud?.rendered ) canvas.tokens.hud.render(); // Refresh so the robot shows its new state.
+}

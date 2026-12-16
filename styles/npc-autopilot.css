@@ -1,0 +1,38 @@
+/* NPC Autopilot: Token HUD robot and the GM-only chat card. */
+
+/* Robot on the Token HUD: dim when Off, lit when Confirm or Auto. */
+.npc-autopilot-hud.mode-off i { opacity: 0.6; }
+.npc-autopilot-hud.mode-confirm i { color: #f0c05a; }
+.npc-autopilot-hud.mode-auto i { color: #6fd36f; }
+
+/* The card. */
+.npc-autopilot-card header { margin-bottom: 4px; }
+.npc-autopilot-card p { margin: 3px 0; }
+.npc-autopilot-card .npca-dim { opacity: 0.7; font-size: 0.9em; }
+.npc-autopilot-card .npca-why,
+.npc-autopilot-card .npca-expect { font-size: 0.9em; }
+.npc-autopilot-card .npca-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-top: 6px;
+}
+.npc-autopilot-card .npca-buttons button,
+.npc-autopilot-card .npca-targets button {
+  font-size: 0.9em;
+  line-height: 1.6;
+  margin: 0;
+}
+.npc-autopilot-card .npca-targets {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 4px;
+}
+.npc-autopilot-card .npca-targets.hidden { display: none; }
+.npc-autopilot-card .npca-status {
+  margin-top: 6px;
+  padding-top: 4px;
+  border-top: 1px solid var(--color-border-light-tertiary, #8885);
+  font-style: italic;
+}
