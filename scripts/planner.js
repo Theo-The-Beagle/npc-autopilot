@@ -201,7 +201,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
   // For checking the planner's choices (the console, tests): the top choices and their scores.
   plan.ranking = ranked.slice(0, 6).map(c => ({ choice: keyOf(c), name: c.area ? c.area.option.name
-    : `${c.enemy.name}: ${c.best.chosen.map(x => x.attack.name).join(", ")}`, score: Math.round(c.score * 10) / 10 }));
+    : `${c.enemy.name}: ${c.best.chosen.map(x => x.attack.name).join(", ")}`, score: Math.round(c.score * 10) / 10,
+    detail: c.area ? { value: c.placed.value, caught: c.placed.caught.map(e => `${e.name} ${Math.round(e.worth)}`),
+      at: c.here.point, lost: c.lost } : { value: c.best.value, at: c.here.point } }));
 
   if ( ranked.length ) {
     let index = choice ? ranked.findIndex(c => keyOf(c) === choice) : -1;
