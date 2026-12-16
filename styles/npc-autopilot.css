@@ -48,3 +48,16 @@
 .npc-autopilot-card .npca-save { align-items: center; }
 .npc-autopilot-card .npca-save-multi { grid-template-columns: 6em 1fr 1fr; }
 .npc-autopilot-card .npca-save-name { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- Player options window (player-options.js) ---- */
+.npca-options .window-content { padding: 8px 10px; gap: 6px; }
+.npca-options h3 { margin: 8px 0 4px; font-size: 1em; border-bottom: 1px solid var(--color-border, #7a7971); }
+.npca-options .npca-move { font-size: 1.05em; }
+.npca-options .npca-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.npca-options .npca-option button { display: flex; align-items: center; gap: 6px; width: 100%; text-align: left; justify-content: flex-start; }
+.npca-options .npca-option button img { width: 24px; height: 24px; border: none; flex: none; }
+.npca-options .npca-name { font-weight: bold; }
+.npca-options .npca-stats, .npca-options .npca-who { font-size: 0.9em; margin-left: 30px; }
+.npca-options .npca-ok { color: var(--color-level-success, #2e7d32); }
+.npca-options .npca-warn { color: var(--color-level-warning, #b26a00); }
+.npca-options .npca-dim, .npca-options .npca-none { opacity: 0.7; }

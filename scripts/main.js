@@ -10,6 +10,7 @@ import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
 import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import { updateAreaPreview, clearAreaPreview } from "./area-preview.js";
+import { PlayerOptions, onTurnForOptions, toggleOptions } from "./player-options.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
@@ -86,6 +87,17 @@ Hooks.once("init", () => {
     default: false
   });
 
+  // Player options (Stage 4): the "what can I do" window at the start of a player character's turn.
+  game.settings.register(MODULE_ID, "playerOptions", {
+    name: "NPCAUTOPILOT.Settings.PlayerOptions.Name",
+    hint: "NPCAUTOPILOT.Settings.PlayerOptions.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true,
+    onChange: on => { if ( !on ) PlayerOptions.current?.close(); }
+  });
+
   // Roll recharge (Recharge 5-6) at the start of an autopiloted NPC's turn, when dnd5e's own Auto Recharge is off.
   game.settings.register(MODULE_ID, "rollRecharge", {
     name: "NPCAUTOPILOT.Settings.RollRecharge.Name",
@@ -119,6 +131,19 @@ Hooks.once("init", () => {
   });
 });
 
+// Hotkey: Ctrl+Alt+O opens (or closes) the player options window. Everyone can use it.
+Hooks.once("init", () => {
+  game.keybindings.register(MODULE_ID, "playerOptions", {
+    name: "NPCAUTOPILOT.Options.KeyName",
+    hint: "NPCAUTOPILOT.Options.KeyHint",
+    editable: [{ key: "KeyO", modifiers: ["Control", "Alt"] }],
+    onDown: () => {
+      if ( game.settings.get(MODULE_ID, "playerOptions") ) toggleOptions();
+      return true;
+    }
+  });
+});
+
 Hooks.once("ready", () => {
   if ( game.system.id !== "dnd5e" ) ui.notifications.error(t("NPCAUTOPILOT.WrongSystem"));
 });
@@ -145,6 +170,15 @@ Hooks.on("getSceneControlButtons", controls => {
     onChange: (event, active) => {
       if ( active !== isSceneOn(canvas.scene) ) setSceneOn(canvas.scene, active);
     }
+  };
+  // Player options: a plain button (for players too) that opens or closes the window.
+  if ( game.settings.get(MODULE_ID, "playerOptions") ) tokens.tools.npcaOptions = {
+    name: "npcaOptions",
+    order: Object.keys(tokens.tools).length,
+    title: "NPCAUTOPILOT.Options.Button",
+    icon: "fa-solid fa-list-check",
+    button: true,
+    onChange: () => toggleOptions()
   };
 });
 
@@ -176,6 +210,13 @@ Hooks.on("canvasTearDown", clearAreaPreview); // Changing scene: the preview bel
 /* -------------------------------------------- */
 
 Hooks.on("combatTurnChange", onCombatTurnChange);
+Hooks.on("combatTurnChange", onTurnForOptions); // Player options: every client decides for itself.
+// Keep an open options window up to date: tokens moving (reach, range, movement left), the character's sheet
+// changing (items, uses, HP), or the turn's movement history being cleared.
+for ( const hook of ["updateToken", "createToken", "deleteToken", "updateActor", "createItem", "updateItem",
+  "deleteItem", "updateCombat", "createActiveEffect", "deleteActiveEffect", "sightRefresh"] ) {
+  Hooks.on(hook, () => PlayerOptions.refresh());
+}
 
 // Combat ended or deleted: let go of the turn in progress.
 Hooks.on("deleteCombat", combat => {

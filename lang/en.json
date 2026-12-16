@@ -67,6 +67,10 @@
       "RollRecharge": {
         "Name": "Roll recharge at the start of its turn",
         "Hint": "When the autopilot plays an NPC's turn, roll recharge first for its spent abilities (Recharge 5-6, like a dragon's breath), with dnd5e's own recharge roll. Only when dnd5e's \"Auto Recharge\" setting is off, so it's never rolled twice. NPCs the autopilot isn't playing are left to you."
+      },
+      "PlayerOptions": {
+        "Name": "Player options",
+        "Hint": "At the start of a player character's turn, open a window for its owner (and the GM) showing what it can do right now: movement left, attacks and who they can reach, and more. It never rolls for the player and never shows an enemy's AC or HP. Players can also open it from the token controls or with Ctrl+Alt+O."
       }
     },
     "Reason": {
@@ -195,6 +199,28 @@
       "Dash": "{name} takes the Dash action.",
       "Died": "{name} has died.",
       "MassiveDamage": "{name} has died: the damage was at least their hit point maximum."
+    },
+    "Options": {
+      "Title": "Options",
+      "TitleFor": "{name}: what you can do",
+      "Button": "Player options (Ctrl+Alt+O)",
+      "KeyName": "Player options",
+      "KeyHint": "Open or close the window showing what your character can do right now.",
+      "PickToken": "Select your character's token first.",
+      "NoToken": "No character selected.",
+      "MovementLeft": "Movement: <strong>{left} {units}</strong> left of {speed} {units}",
+      "Speed": "Speed {speed} {units}",
+      "Attacks": "Attacks (action)",
+      "NoAttacks": "No attacks.",
+      "ToHit": "to hit",
+      "Reach": "reach {reach} {units}",
+      "Range": "range {range} {units}",
+      "Thrown": "thrown {range} {units}",
+      "Or": " or ",
+      "CanHit": "Can hit now: {names}",
+      "LongRange": "Long range (disadvantage): {names}",
+      "NobodyInReach": "Nobody you can see is in reach or range.",
+      "UseHint": "Use it: the normal dnd5e dialog opens and you roll."
     }
   }
 }
