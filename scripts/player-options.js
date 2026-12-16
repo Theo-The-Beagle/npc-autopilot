@@ -153,7 +153,7 @@ function castable(actor, item, slots) {
   }
   // Slots: any slot of its level or higher with one left (or a pact slot high enough).
   const free = slots.filter(s => (s.value > 0) && (s.level >= level));
-  return { ok: free.length > 0, how: free.length ? t("NPCAUTOPILOT.Options.SlotFrom", { level: ordinalLevel(level) })
+  return { ok: free.length > 0, how: free.length ? t("NPCAUTOPILOT.Options.SlotFrom", { level })
     : t("NPCAUTOPILOT.Options.NoSlots") };
 }
 
@@ -171,6 +171,8 @@ function usesText(uses) {
  * "Self") and spells with no set range list nobody.
  */
 function spellTargets(activity, enemies) {
+  // Only for spells that hurt someone (an attack, a save, or damage): "In range" means nothing for Mage Armor.
+  if ( !["attack", "save", "damage"].includes(activity.type) ) return null;
   const units = activity.range?.units ?? "";
   const reach = units === "touch" ? 5 : (Number(activity.range?.value) || 0);
   if ( !reach || (units === "self") ) return null;
@@ -186,7 +188,7 @@ function describeActivity(activity) {
   if ( activity.type === "attack" ) bits.push(`${activity.labels?.toHit ?? ""} ${t("NPCAUTOPILOT.Options.ToHit")}`);
   if ( activity.type === "save" ) {
     const ability = activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0];
-    const name = CONFIG.DND5E.abilities[ability]?.abbreviation ?? ability ?? "";
+    const name = (CONFIG.DND5E.abilities[ability]?.abbreviation ?? ability ?? "").toUpperCase();
     bits.push(t("NPCAUTOPILOT.Options.SaveDC", { dc: activity.save?.dc?.value ?? "?", ability: name }));
   }
   const damage = (activity.labels?.damage ?? []).map(d => {
@@ -196,7 +198,8 @@ function describeActivity(activity) {
   if ( damage ) bits.push(damage);
   const range = activity.labels?.range ?? "";
   const area = activity.labels?.target ?? "";
-  const where = [range, area].filter(Boolean).join(", ");
+  // "Self, Self" (range and target both the caster) says it once.
+  const where = [...new Set([range, area].filter(Boolean))].join(", ");
   return [bits.join(", "), where].filter(Boolean).join(" · ");
 }
 

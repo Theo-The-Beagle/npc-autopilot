@@ -229,7 +229,7 @@
       "Pact": "Pact ({level})",
       "Cantrip": "cantrip",
       "AtWill": "at will",
-      "SlotFrom": "{level}+ slot",
+      "SlotFrom": "level {level}+ slot",
       "NoSlots": "no slots left",
       "Uses": "{value}/{max} uses",
       "UsesPer": "{value}/{max} per {period}",
