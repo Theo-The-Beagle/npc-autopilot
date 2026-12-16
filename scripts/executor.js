@@ -358,47 +358,43 @@ async function makeAttack(state, attack, targetDoc, delay) {
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
   await step(state, delay);
 
-  // ---- Roll and apply damage (once per dart for Magic Missile) ----------------------------------------------------
+  // ---- Roll damage (once per dart for Magic Missile), then apply it ----------------------------------------------
+  // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
+  // settings (Combat Configuration -> Critical Damage). Magic Missile's darts strike at the same moment, so each dart
+  // is rolled (and shown) on its own, but their damage lands as one hit: one death-save failure at most, and the
+  // total counts for massive damage.
   const darts = Math.max(1, attack.darts ?? 1);
+  const rolled = [];
+  let damageMessage = null;
   for ( let d = 0; d < darts; d++ ) {
     if ( d > 0 ) {
       if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
       await step(state, Math.round(delay / 2));
     }
-    const done = await rollAndApplyDamage(state, activity, targetDoc, entry, { attackMode, scaling, linked, downed });
-    if ( !done ) return entry.damage ? entry : { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+    const config = { isCritical: entry.critical };
+    if ( attackMode ) config.attackMode = attackMode;
+    if ( scaling ) config.scaling = scaling;
+    const rolls = await activity.rollDamage(config, { configure: false }, foundry.utils.deepClone(linked));
+    if ( !rolls?.length ) break;
+    rolled.push(...rolls);
+    damageMessage ??= rolls[0].parent ?? null; // dnd5e sets roll.parent to the chat message it posts.
   }
-  entry.darts = darts > 1 ? darts : undefined;
-  return entry;
-}
+  if ( !rolled.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+  if ( darts > 1 ) entry.darts = darts;
 
-/**
- * Roll the activity's damage once and (if the setting is on) apply it to the target, adding to the log entry.
- * Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
- * settings (Combat Configuration -> Critical Damage).
- * @returns {Promise<boolean>} false if the roll didn't happen.
- */
-async function rollAndApplyDamage(state, activity, targetDoc, entry, { attackMode, scaling, linked, downed }) {
-  const config = { isCritical: entry.critical };
-  if ( attackMode ) config.attackMode = attackMode;
-  if ( scaling ) config.scaling = scaling;
-  const damageRolls = await activity.rollDamage(config, { configure: false }, foundry.utils.deepClone(linked));
-  if ( !damageRolls?.length ) return false;
-  const damageMessage = damageRolls[0].parent ?? null; // dnd5e sets roll.parent to the chat message it posts.
-
+  // ---- Apply damage ---------------------------------------------------------------------------------------------
   // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
   // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
-  const damages = dnd5e.dice.aggregateDamageRolls(damageRolls, { respectProperties: true }).map(r => ({
+  const damages = dnd5e.dice.aggregateDamageRolls(rolled, { respectProperties: true }).map(r => ({
     value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
     type: r.options.type,
     properties: new Set(r.options.properties ?? [])
   }));
-  entry.damage = (entry.damage ?? 0) + damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
+  entry.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
     const actor = targetDoc.actor;
     const hpBefore = Number(actor.system.attributes.hp.value) || 0;
-    const wasDowned = downed || isDowned(targetDoc.combatant ?? { actor });
     const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
     // Damage it will really take to its HP, after resistances, immunities and temp HP: Actor5e#calculateDamage,
     // the same sum applyDamage does (worked out first, on a copy, because applyDamage doesn't return it).
@@ -406,15 +402,9 @@ async function rollAndApplyDamage(state, activity, targetDoc, entry, { attackMod
     const taken = calc ? Math.max(0, calc.amount - Math.min(Number(actor.system.attributes.hp.temp) || 0, calc.amount)) : 0;
     await actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
     entry.applied = true;
-    if ( actor.type === "character" ) {
-      // Several darts: each is its own hit, so add up the failed death saves they cause.
-      const before = entry.deathFailures ?? 0;
-      entry.deathFailures = undefined;
-      if ( !entry.died ) await deathSaveFailures(targetDoc, entry, { downed: wasDowned, hpBefore, taken });
-      entry.deathFailures = (before + (entry.deathFailures ?? 0)) || undefined;
-    }
+    if ( actor.type === "character" ) await deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken });
   } else if ( downed ) entry.note2 = "NPCAUTOPILOT.Log.DeathSaveManual";
-  return true;
+  return entry;
 }
 
 /**
