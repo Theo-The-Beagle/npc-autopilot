@@ -2,7 +2,7 @@
  * The approval card: a chat message whispered to the GMs only (players never receive it).
  *
  * In Confirm mode it shows the plan and waits for a button:
- *   Play it · Change target · I'll play this turn · Skip turn
+ *   Play it · Next option · Change target · I'll play this turn · Skip turn
  * In Auto mode the same card is posted afterwards as a log of what happened.
  *
  * The card keeps its state in a message flag (flags["npc-autopilot"].card) so it survives a page reload, and its
@@ -110,31 +110,49 @@ export function bindCardButtons(message, html, onAction) {
 export function renderCard({ plan, status, mode, result }) {
   const esc = foundry.utils.escapeHTML;
   const units = plan.reasonData?.units ?? "ft";
-  const lines = [];
 
-  // The plan in one line: "Move 25 ft to Bobley, then Claw."
+  // ---- The plan in one line: "Nimble Escape to Disengage, then move 25 ft, then Multiattack: 2× Scimitar at Bob."
+  let line;
   if ( plan.kind === "attack" ) {
-    lines.push(plan.moveCost
-      ? t("NPCAUTOPILOT.Card.MoveAttack", { distance: plan.moveCost, units, target: esc(plan.targetName),
-        attack: esc(plan.activityName) })
-      : t("NPCAUTOPILOT.Card.Attack", { target: esc(plan.targetName), attack: esc(plan.activityName) }));
+    const attack = describeAttacks(plan);
+    const target = esc(plan.targetName);
+    line = plan.moveCost
+      ? t("NPCAUTOPILOT.Card.MoveAttack", { distance: plan.moveCost, units, target, attack })
+      : t("NPCAUTOPILOT.Card.Attack", { target, attack });
+    if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
+    if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
+  } else if ( plan.kind === "flee" ) {
+    const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
+      : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
+    line = t("NPCAUTOPILOT.Card.Flee", { action, distance: plan.moveCost, units });
   } else if ( plan.kind === "move" ) {
-    lines.push(t("NPCAUTOPILOT.Card.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) }));
+    line = t("NPCAUTOPILOT.Card.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) });
   } else {
-    lines.push(t("NPCAUTOPILOT.Card.Nothing"));
+    line = t("NPCAUTOPILOT.Card.Nothing");
   }
 
-  // Why, in a few words, and the expected result.
-  const safeData = Object.fromEntries(Object.entries(plan.reasonData ?? {}).map(([k, v]) => [k, esc(String(v))]));
-  const why = plan.reason ? t(plan.reason, safeData) : "";
-  const expect = plan.kind === "attack"
-    ? t("NPCAUTOPILOT.Card.Expect", { toHit: plan.toHit >= 0 ? `+${plan.toHit}` : plan.toHit, ac: plan.targetAC,
-      chance: plan.chance, damage: plan.avgDamage })
-    : "";
+  // ---- Why, in a few words -------------------------------------------------------------------------------------
+  const safe = data => Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, esc(String(v))]));
+  let why = "";
+  if ( plan.why?.length ) why = t("NPCAUTOPILOT.Card.Why", { reasons: plan.why.map(w => t(w.key, safe(w.data))).join("; ") });
+  else if ( plan.reason ) why = t(plan.reason, safe(plan.reasonData));
+
+  // ---- The expected result: "Expect about 7 damage. Longbow +4 vs AC 15: 50%, 50%." -------------------------------
+  let expect = "";
+  if ( plan.kind === "attack" ) {
+    const odds = plan.attacks.map(a => `${a.chance}%${a.edge === 1 ? ` (${t("NPCAUTOPILOT.Card.Advantage")})`
+      : (a.edge === -1 ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : "")}`);
+    const first = plan.attacks[0];
+    expect = t("NPCAUTOPILOT.Card.Expect", { damage: plan.expected,
+      toHit: first.toHit >= 0 ? `+${first.toHit}` : first.toHit, ac: plan.targetAC, odds: odds.join(", ") });
+  }
+  const notes = (plan.notes ?? []).map(n => `<p class="npca-note">${t(n)}</p>`).join("");
 
   const buttons = `
     <div class="npca-buttons">
       <button type="button" data-npca="play"><i class="fa-solid fa-play"></i> ${t("NPCAUTOPILOT.Card.Play")}</button>
+      <button type="button" data-npca="next" ${plan.hasNext ? "" : "disabled"}>
+        <i class="fa-solid fa-shuffle"></i> ${t("NPCAUTOPILOT.Card.Next")}</button>
       <button type="button" data-npca="retarget" ${plan.options?.length ? "" : "disabled"}>
         <i class="fa-solid fa-crosshairs"></i> ${t("NPCAUTOPILOT.Card.ChangeTarget")}</button>
       <button type="button" data-npca="handback"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Card.HandBack")}</button>
@@ -145,22 +163,40 @@ export function renderCard({ plan, status, mode, result }) {
     <div class="npca-targets hidden">
       ${(plan.options ?? []).map(o => `
         <button type="button" data-npca="target" data-target-id="${o.id}" ${o.id === plan.targetId ? "disabled" : ""}>
-          ${esc(o.name)} <span class="npca-dim">${o.distance} ${units}${o.arrives ? "" : ` · ${t("NPCAUTOPILOT.Card.TooFar")}`}</span>
+          ${esc(o.name)} <span class="npca-dim">${o.distance} ${units}</span>
         </button>`).join("")}
     </div>`;
 
-  const statusLine = status === STATUS.PENDING ? "" : `<p class="npca-status">${describeStatus(status, result, plan)}</p>`;
+  const statusLine = status === STATUS.PENDING ? "" : `<div class="npca-status">${describeStatus(status, result, plan)}</div>`;
+  const band = plan.band ? ` · ${t("NPCAUTOPILOT.Card.Int", { int: plan.int })}` : "";
 
   return `
     <div class="npc-autopilot-card status-${status}">
       <header><i class="fa-solid fa-robot"></i> <strong>${esc(plan.name)}</strong>
-        <span class="npca-dim">· ${t(`NPCAUTOPILOT.Mode.${mode}`)} · ${t(`NPCAUTOPILOT.Tactics.${plan.tactics}`)}</span></header>
-      <p class="npca-plan">${lines.join(" ")}</p>
+        <span class="npca-dim">· ${t(`NPCAUTOPILOT.Mode.${mode}`)} · ${t(`NPCAUTOPILOT.Tactics.${plan.tactics}`)}${band}</span></header>
+      <p class="npca-plan">${line}</p>
       ${why ? `<p class="npca-why">${why}</p>` : ""}
       ${expect ? `<p class="npca-expect">${expect}</p>` : ""}
+      ${notes}
       ${status === STATUS.PENDING ? buttons + targets : ""}
       ${statusLine}
     </div>`;
+}
+
+/**
+ * "Multiattack: 2× Scimitar, Dagger" or just "Longbow".
+ */
+function describeAttacks(plan) {
+  const esc = foundry.utils.escapeHTML;
+  const groups = [];
+  for ( const a of plan.attacks ?? [] ) {
+    const label = a.mode === "thrown" ? t("NPCAUTOPILOT.Card.Thrown", { name: a.name }) : a.name;
+    const last = groups.at(-1);
+    if ( last?.label === label ) last.n++;
+    else groups.push({ label, n: 1 });
+  }
+  const list = groups.map(g => `${g.n > 1 ? `${g.n}× ` : ""}<strong>${esc(g.label)}</strong>`).join(", ");
+  return plan.multiattack ? `<strong>${esc(plan.multiattack.name)}</strong>: ${list}` : list;
 }
 
 /**
@@ -176,20 +212,26 @@ function describeStatus(status, result, plan) {
 }
 
 /**
- * "Moved 25 ft. Claw: 17 vs AC 16, hit for 7 damage (applied)."
+ * "Moved 25 ft. Scimitar → Bob: 17 vs AC 16, hit for 7 damage (applied). Dagger → Bob: 9 vs AC 16, miss."
  */
 function describeResult(result, plan, units) {
   if ( !result ) return t("NPCAUTOPILOT.Status.done");
+  const esc = foundry.utils.escapeHTML;
   const parts = [];
+  if ( result.stoodUp ) parts.push(t("NPCAUTOPILOT.Log.StoodUp"));
+  if ( result.disengaged ) parts.push(t("NPCAUTOPILOT.Log.Disengaged", { feature: esc(result.disengaged) }));
+  if ( result.fleeAction ) parts.push(t(result.fleeAction === "dash" ? "NPCAUTOPILOT.Log.Dashed" : "NPCAUTOPILOT.Log.DisengagedAction"));
   if ( result.moved ) parts.push(t("NPCAUTOPILOT.Log.Moved", { distance: result.moved, units }));
-  if ( result.attacked ) {
-    const outcome = !result.hit ? t("NPCAUTOPILOT.Log.Miss")
-      : t(result.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: result.damage });
-    parts.push(t("NPCAUTOPILOT.Log.Attack", { attack: foundry.utils.escapeHTML(plan.activityName ?? ""),
-      total: result.attackTotal, ac: result.ac, outcome: (result.critical ? `${t("NPCAUTOPILOT.Log.Crit")} ` : "") + outcome }));
+  for ( const a of result.attacks ?? [] ) {
+    if ( !a.attacked ) continue;
+    const outcome = !a.hit ? t("NPCAUTOPILOT.Log.Miss")
+      : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
+    parts.push(t("NPCAUTOPILOT.Log.Attack", { attack: esc(a.name), target: esc(a.targetName ?? ""), total: a.total, ac: a.ac,
+      outcome: (a.critical ? `${t("NPCAUTOPILOT.Log.Crit")} ` : "") + outcome }));
   }
+  for ( const a of result.attacks ?? [] ) if ( a.note ) parts.push(t(a.note));
   if ( result.note ) parts.push(t(result.note));
   if ( result.stopped ) parts.push(t(`NPCAUTOPILOT.Status.${result.stopped === "moved" || result.stopped === "used"
     ? STATUS.TAKEN_OVER : STATUS.STOPPED}`));
-  return parts.join(" ") || t("NPCAUTOPILOT.Status.done");
+  return parts.map(p => `<div>${p}</div>`).join("") || t("NPCAUTOPILOT.Status.done");
 }

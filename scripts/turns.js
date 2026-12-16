@@ -8,7 +8,7 @@
  * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
  * GM and a Claude session, the turn is only ever played once.
  */
-import { MODULE_ID, MODES, FLAGS, CANNOT_ACT, t, wait } from "./constants.js";
+import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
@@ -79,7 +79,7 @@ async function startTurn(combat, combatant) {
   const mode = getMode(tokenDoc);
   if ( mode === MODES.OFF ) return;
   if ( isDown(combatant) ) return;                         // Defeated or at 0 HP.
-  if ( CANNOT_ACT.some(s => combatant.actor.statuses.has(s)) ) return; // Stunned etc.: the GM handles it.
+  // Stunned, asleep etc. are handled by the planner: it posts a card saying why and hands the turn to the GM.
 
   // Already had its turn this round? Going back a turn in the tracker (or back a whole round) lands on NPCs that
   // have already acted; replaying them would give them a second turn. So each combatant remembers the round the
@@ -148,7 +148,7 @@ async function runAndLog(state, plan, mode, cardId) {
 /**
  * Called when a GM presses a button on an approval card.
  * @param {ChatMessage} message
- * @param {"play"|"target"|"handback"|"skip"} action
+ * @param {"play"|"next"|"target"|"handback"|"skip"} action
  * @param {string} [targetId]   For "target": the enemy the GM picked.
  */
 export async function onCardAction(message, action, targetId) {
@@ -185,9 +185,17 @@ export async function onCardAction(message, action, targetId) {
   try {
     switch ( action ) {
       case "play": {
-        // Plan again against the same target, from the board as it is now.
-        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.targetId, gmChoice: plan.gmChoice });
+        // Plan again from the board as it is now, picking the same choice the card shows if it's still possible.
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.gmChoice ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank });
         await runAndLog(state, fresh, card.mode, message.id);
+        break;
+      }
+      case "next": {
+        // Show the next-best plan on the same card ("Next option"); wraps round to the best again.
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.gmChoice ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, ...(plan.choice === "flee" ? { rank: 0, skipFlee: true } : { rank: (plan.rank ?? 0) + 1 }) });
+        await updateCard(message.id, { plan: fresh, status: STATUS.PENDING });
         break;
       }
       case "target": {

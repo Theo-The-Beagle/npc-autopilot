@@ -1,0 +1,310 @@
+/**
+ * Actions: what an NPC can do with its action this turn, read from its dnd5e 6 items.
+ *
+ *  - listAttacks(actor)        every attack activity it can use as its action (melee, ranged, thrown)
+ *  - parseMultiattack(actor)   its Multiattack feature turned into "slots" (which attacks, how many)
+ *  - findBonusDisengage(actor) a bonus action that lets it Disengage (Nimble Escape, Cunning Action)
+ *  - attackAt(...)             can a given attack hit a given enemy from a given square, and how well?
+ *
+ * WHY MULTIATTACK NEEDS READING
+ * In dnd5e 6.1.1 a Multiattack is a feature with a single "utility" activity and no data about which attacks it
+ * makes: that's only in its description. The SRD monsters link the attacks in the text, e.g.
+ *   "makes two [[/item .mmRend0000000000]] attacks"
+ *   "makes two attacks: one with its [[/item .X]]{beak} and one with its [[/item .Y]]{claws}"
+ *   "makes three attacks, using [[/item .X]] or [[/item .Y]] in any combination"
+ *   "makes two [[/item .X]]{melee} attacks or two [[/item .Y]]{ranged} attacks"
+ * Imported monsters (Plutonium etc.) usually write plain names instead ("two greatsword attacks"), so we also match
+ * the NPC's own attack names. Anything we can't read falls back to its best single attack, and says so on the card.
+ */
+
+/* -------------------------------------------- */
+/*  Attacks                                      */
+/* -------------------------------------------- */
+
+/**
+ * @typedef AttackOption
+ * @property {string} key          "itemId.activityId", used to find it again.
+ * @property {string} itemId
+ * @property {string} activityId
+ * @property {string} name         What the card calls it ("Longsword", or "Claws (Rake)" for a named activity).
+ * @property {"melee"|"ranged"} type   dnd5e's attack type.
+ * @property {number} reach        Melee reach in feet (0 for ranged weapons).
+ * @property {number|null} range   Normal range for ranged or thrown attacks (feet), else null.
+ * @property {number|null} long    Long range (feet); beyond normal range the attack has disadvantage.
+ * @property {boolean} thrown      A melee weapon that can also be thrown (javelin, dagger, handaxe).
+ * @property {number} toHit        Attack bonus.
+ * @property {number} avgDamage    Average damage on a hit.
+ * @property {number} quantity     How many of the weapon it carries (limits how many it can throw).
+ * @property {boolean} needsAdvantage   A version of the attack for when the roll has advantage (2024 Goblins:
+ *                                 "Attack with Advantage", which adds the extra damage). Only used then.
+ */
+
+/**
+ * Every attack the NPC can make as its action (not bonus actions or reactions).
+ * dnd5e 6: item.system.activities holds the activities; attack activities have type "attack" and
+ * attack.type.value "melee" or "ranged". Ranges live on the weapon: item.system.range {value, long, reach}.
+ * @param {Actor5e} actor
+ * @returns {AttackOption[]}
+ */
+export function listAttacks(actor) {
+  const attacks = [];
+  for ( const item of actor.items ) {
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( activity.type !== "attack" ) continue;
+      if ( !["action", ""].includes(activity.activation?.type ?? "") ) continue;
+      if ( activity.canUse === false ) continue;
+      const type = activity.attack?.type?.value === "ranged" ? "ranged" : "melee";
+      const r = item.system.range ?? {};
+      const modes = (item.system.attackModes ?? []).map(m => m.value);
+      // A thrown weapon you've run out of (quantity 0) can still be swung, but not thrown again.
+      const thrown = (type === "melee") && modes.includes("thrown") && (Number(item.system.quantity ?? 1) > 0)
+        && (Number(r.value) > 0);
+      const range = (type === "ranged") || thrown ? Number(r.value) || Number(activity.range?.value) || null : null;
+      attacks.push({
+        key: `${item.id}.${activity.id}`,
+        itemId: item.id,
+        activityId: activity.id,
+        name: (!activity.name || (activity.name === item.name)) ? item.name : `${item.name} (${activity.name})`,
+        type,
+        reach: type === "melee" ? (Number(r.reach) || Number(activity.range?.reach) || 5) : 0,
+        range,
+        long: range ? Math.max(range, Number(r.long) || 0) : null,
+        thrown,
+        toHit: Math.round(averageOf(activity.labels?.toHit)),
+        quantity: Number(item.system.quantity ?? 1) || 1,
+        needsAdvantage: /\badvantage\b/i.test(activity.name ?? ""),
+        avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0)
+      });
+    }
+  }
+  return attacks;
+}
+
+/**
+ * Can this attack be made against an enemy `distance` feet away, and if so how?
+ * Rules used (same in 2014 and 2024): melee within reach; ranged or thrown up to long range, with disadvantage
+ * beyond normal range, and with disadvantage if a hostile creature that isn't incapacitated is within 5 ft of the
+ * attacker.
+ * @param {AttackOption} attack
+ * @param {number} distance          Distance to the target, edge to edge, in feet.
+ * @param {object} context
+ * @param {boolean} context.lineOfSight   Can it see the target from there (needed for ranged/thrown)?
+ * @param {boolean} context.enemyAdjacent Is a hostile, able creature within 5 ft of the attacker there?
+ * @param {"melee"|"ranged"|null} [context.only]  A Multiattack slot may demand one or the other.
+ * @returns {{mode: string, disadvantage: boolean}|null}   mode: "melee", "ranged" or "thrown".
+ */
+export function attackMode(attack, distance, { lineOfSight=true, enemyAdjacent=false, only=null }={}) {
+  if ( (attack.type === "melee") && (distance <= attack.reach) && (only !== "ranged") ) {
+    return { mode: "melee", disadvantage: false };
+  }
+  if ( !attack.range || !lineOfSight || (only === "melee") ) return null;
+  if ( distance > attack.long ) return null;
+  return {
+    mode: attack.type === "ranged" ? "ranged" : "thrown",
+    disadvantage: (distance > attack.range) || enemyAdjacent
+  };
+}
+
+/**
+ * Chance to hit: d20 + bonus >= AC, a natural 1 always misses and a natural 20 always hits (5%..95%).
+ * edge: -1 (or true) disadvantage, both dice must hit: p squared; 1 advantage, either die: 1 - (1 - p) squared.
+ */
+export function hitChance(toHit, ac, edge=0) {
+  const p = Math.clamp((21 - (ac - toHit)) / 20, 0.05, 0.95);
+  if ( (edge === true) || (edge === -1) ) return p * p;
+  if ( edge === 1 ) return 1 - ((1 - p) * (1 - p));
+  return p;
+}
+
+/**
+ * Average of a roll formula ("1d6 + 3" -> 6.5). Unknown or empty formulas count as 0.
+ * Uses Foundry's Roll#evaluateSync({minimize|maximize}) so it understands any dice formula.
+ */
+export function averageOf(formula) {
+  if ( !formula ) return 0;
+  try {
+    const clean = String(formula).replace(/^\s*\+/, "");
+    const min = new Roll(clean).evaluateSync({ minimize: true, strict: false }).total;
+    const max = new Roll(clean).evaluateSync({ maximize: true, strict: false }).total;
+    return (min + max) / 2;
+  } catch {
+    return 0;
+  }
+}
+
+/* -------------------------------------------- */
+/*  Multiattack                                  */
+/* -------------------------------------------- */
+
+/**
+ * @typedef MultiattackRoutine
+ * One way of making a Multiattack.
+ * @property {string} itemId       The Multiattack feature (used first, so the chat shows "uses Multiattack").
+ * @property {string} activityId   Its utility activity, or null if it has none.
+ * @property {{keys: string[], only: "melee"|"ranged"|null}[]} slots   One entry per attack: which attacks may fill
+ *                                 it (AttackOption keys) and whether it must be melee or ranged.
+ */
+
+const NUMBERS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+  once: 1, twice: 2, thrice: 3 };
+
+/**
+ * Read the NPC's Multiattack (a feature whose name or identifier is "multiattack") into routines.
+ * @param {Actor5e} actor
+ * @param {AttackOption[]} attacks   From listAttacks(actor).
+ * @returns {MultiattackRoutine[]}   Empty if it has no Multiattack or we couldn't read it.
+ */
+export function parseMultiattack(actor, attacks) {
+  const feature = actor.items.find(i => (i.system.identifier === "multiattack") || /^multiattack\b/i.test(i.name));
+  if ( !feature ) return [];
+  const activity = [...(feature.system.activities ?? [])][0] ?? null;
+  const routines = readMultiattackText(feature.system.description?.value ?? "", actor.items, attacks);
+  return routines.map(slots => ({ itemId: feature.id, activityId: activity?.id ?? null, name: feature.name, slots }));
+}
+
+/**
+ * The text-reading part of parseMultiattack, kept free of Foundry documents so it can be tested on its own.
+ * @param {string} html                      The feature's description.
+ * @param {Iterable<{id: string, name: string}>} items   All the NPC's items (to resolve links by id or name).
+ * @param {AttackOption[]} attacks
+ * @returns {{keys: string[], only: string|null}[][]}   A list of routines, each a list of slots.
+ */
+export function readMultiattackText(html, items, attacks) {
+  const itemList = [...items];
+  // item id -> the attack keys it provides (an item can have more than one attack activity).
+  const keysFor = new Map();
+  for ( const a of attacks ) keysFor.set(a.itemId, [...(keysFor.get(a.itemId) ?? []), a.key]);
+  const byName = name => itemList.find(i => i.name.toLowerCase() === String(name).trim().toLowerCase());
+
+  // ---- 1. Normalise the text: links become ⟦itemId⟧, numbers become digits ------------------------------------
+  let s = String(html);
+  const mark = id => (id ? ` ⟦${id}⟧ ` : " ");
+  s = s.replace(/\[\[\s*\/item\s+\.?([^\]\s]+)\s*\]\](?:\{[^}]*\})?/gi, (m, ref) => {
+    const item = itemList.find(i => i.id === ref) ?? byName(ref.replace(/^\./, ""));
+    return mark(item?.id);
+  });
+  s = s.replace(/@UUID\[[^\]]*?Item\.([A-Za-z0-9]{16})\](?:\{([^}]*)\})?/g, (m, id, label) =>
+    itemList.some(i => i.id === id) ? mark(id) : ` ${label ?? ""} `);
+  s = s.replace(/@Item\[([^\]]+)\](?:\{([^}]*)\})?/g, (m, ref, label) => {
+    const item = itemList.find(i => i.id === ref) ?? byName(ref);
+    return item ? mark(item.id) : ` ${label ?? ref} `;
+  });
+  s = s.replace(/\[\[[^\]]*\]\](?:\{([^}]*)\})?/g, (m, label) => ` ${label ?? "it"} `); // [[lookup @name]] etc.
+  s = s.replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&");
+  // Lower-case the words but not the ⟦itemId⟧ markers (Foundry ids are case-sensitive).
+  s = s.split(/(⟦\w+⟧)/).map((part, i) => (i % 2 ? part : part.toLowerCase())).join("");
+
+  // Plain-text names of its attacks ("two greatsword attacks"), longest names first; plurals too.
+  const named = [...new Set(attacks.map(a => a.itemId))]
+    .map(id => itemList.find(i => i.id === id))
+    .filter(Boolean)
+    .sort((a, b) => b.name.length - a.name.length);
+  for ( const item of named ) {
+    const name = item.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    s = s.replace(new RegExp(`(^|[^\\w⟦])${name}(?:e?s)?(?![\\w⟧])`, "g"), (m, pre) => `${pre}${mark(item.id)}`);
+  }
+  s = s.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|once|twice|thrice)\b/g, w => String(NUMBERS[w]));
+  s = s.replace(/\s+/g, " ");
+
+  // "a bite attack" -> "1 bite attack".
+  s = s.replace(/\ban? (?=⟦)/g, "1 ");
+
+  // Leave out what the autopilot doesn't play (yet): swaps ("can replace one attack with...", "in place of one
+  // longsword attack") and conditions ("or 3 slam attacks if it used hasten", "if it has a shortsword drawn, it can
+  // also..."). It plays the plain routine instead, which is always legal.
+  s = s.replace(/,? or [^.]*?\bif\b[^.]*/g, "");
+  s = s.split(/(?<=\.)\s+/).filter(x => !/\b(in place of|replaces?|instead of|if)\b/.test(x)).join(" ");
+
+  // ---- 2. Read the patterns ------------------------------------------------------------------------------------
+  // The SRD sometimes drops the verb ("the tyrannosaurus two attacks: ..."), so "makes" is optional throughout.
+  const IDS = "((?:⟦\\w+⟧ ?(?:,|or|and)? ?)+)"; // One or more attacks: "⟦A⟧", "⟦A⟧ or ⟦B⟧", "⟦A⟧, ⟦B⟧ and ⟦C⟧".
+  const idsIn = text => [...text.matchAll(/⟦(\w+)⟧/g)].map(m => m[1]).filter(id => keysFor.has(id));
+  const slot = (ids, only=null) => ({ keys: ids.flatMap(id => keysFor.get(id) ?? []), only });
+  const repeat = (n, make) => Array.from({ length: n }, make);
+  const routines = [];
+  const take = re => { // Find all matches, then blank them out so later patterns don't read them again.
+    const found = [...s.matchAll(re)];
+    s = s.replace(re, " | ");
+    return found;
+  };
+
+  // A. "makes 3 attacks, using ⟦A⟧ or ⟦B⟧ in any combination" -> 3 slots, each A or B.
+  for ( const m of take(/(?:makes )?(\d+) (?:(melee|ranged) )?attacks?,? (?:using|with) ([^.;|]*?) in any combination/g) ) {
+    const ids = idsIn(m[3]);
+    if ( ids.length ) routines.push(repeat(Number(m[1]), () => slot(ids, m[2] ?? null)));
+  }
+
+  // B. "makes 3 attacks: 1 with its ⟦A⟧ and 2 with its ⟦B⟧ or 3 with its ⟦C⟧"
+  //    -> two routines, [A, B, B] or [C, C, C]. "1 with its ⟦B⟧ or ⟦C⟧" is one slot that either fills.
+  for ( const m of take(/(?:makes )?(\d+) (?:(melee|ranged) )?attacks?\s*:([^.|]*)/g) ) {
+    for ( const alternative of m[3].split(/,? or (?=\d+ )/) ) {
+      const slots = [];
+      for ( const part of alternative.matchAll(new RegExp(`(\\d+) (?:\\w+ )?(?:with|using) (?:its |his |her |their )?(?:\\w+ )?${IDS}`, "g")) ) {
+        const ids = idsIn(part[2]);
+        if ( ids.length ) slots.push(...repeat(Number(part[1]), () => slot(ids, m[2] ?? null)));
+      }
+      if ( slots.length ) routines.push(slots);
+    }
+  }
+
+  // C. "makes 2 ranged attacks with its ⟦A⟧" -> A, A (ranged).
+  for ( const m of take(new RegExp(`(?:makes )?(\\d+) (?:(melee|ranged) )?attacks? (?:with|using) (?:its |his |her |their )?${IDS}`, "g")) ) {
+    const ids = idsIn(m[3]);
+    if ( ids.length ) routines.push(repeat(Number(m[1]), () => slot(ids, m[2] ?? null)));
+  }
+
+  // D. "2 ⟦A⟧ attacks", "2 ⟦A⟧ or ⟦B⟧ attacks" (all A or all B), "2 ⟦A⟧ and ⟦B⟧ attacks" (mixed),
+  //    "3 ⟦A⟧ attacks and 1 ⟦B⟧ attack" (one routine: A, A, A, B). "... or 2 ⟦B⟧ attacks" starts a new routine.
+  const ONE = `\\d+ ${IDS.replace("(", "(?:")}(?:(?:melee|ranged) )?attacks?`;
+  for ( const chain of take(new RegExp(`${ONE}(?:,? and ${ONE})*`, "g")) ) {
+    const parts = [...chain[0].matchAll(new RegExp(`(\\d+) ${IDS}(?:(melee|ranged) )?attacks?`, "g"))]
+      .map(p => ({ n: Number(p[1]), text: p[2], ids: idsIn(p[2]), only: p[3] ?? null }))
+      .filter(p => p.ids.length);
+    if ( !parts.length ) continue;
+    if ( (parts.length === 1) && /\bor\b/.test(parts[0].text) ) {
+      for ( const id of parts[0].ids ) routines.push(repeat(parts[0].n, () => slot([id], parts[0].only)));
+    } else {
+      routines.push(parts.flatMap(p => repeat(p.n, () => slot(p.ids, p.only))));
+    }
+  }
+
+  // E. Nothing named: "makes 2 melee attacks" / "makes 2 attacks" -> any of its (melee) attacks.
+  if ( !routines.length ) {
+    for ( const m of take(/makes (\d+) (?:(melee|ranged) )?attacks?/g) ) {
+      const fits = attacks.filter(a => !m[2] || (m[2] === "melee" ? a.type === "melee" : (a.type === "ranged" || a.thrown)));
+      if ( fits.length ) routines.push(repeat(Number(m[1]), () => ({ keys: fits.map(a => a.key), only: m[2] ?? null })));
+    }
+  }
+
+  // F. "it can also make 1 ⟦A⟧ attack" -> one more slot on every routine.
+  for ( const m of take(new RegExp(`also (?:make|makes) (\\d+) ${IDS}attacks?`, "g")) ) {
+    const ids = idsIn(m[2]);
+    if ( ids.length ) for ( const r of routines ) r.push(...repeat(Number(m[1]), () => slot(ids)));
+  }
+
+  return routines.filter(r => r.length && r.every(sl => sl.keys.length));
+}
+
+/* -------------------------------------------- */
+/*  Bonus-action Disengage                       */
+/* -------------------------------------------- */
+
+/**
+ * A bonus action that includes Disengage (Goblin's Nimble Escape, a rogue's Cunning Action...), so it can walk
+ * away from an enemy without provoking an opportunity attack.
+ * @param {Actor5e} actor
+ * @returns {{itemId: string, activityId: string, name: string}|null}
+ */
+export function findBonusDisengage(actor) {
+  for ( const item of actor.items ) {
+    const activities = [...(item.system.activities ?? [])].filter(a => a.activation?.type === "bonus");
+    if ( !activities.length ) continue;
+    const text = `${item.name} ${item.system.description?.value ?? ""}`;
+    if ( !/disengage/i.test(text) ) continue;
+    // Prefer an activity actually called Disengage; else the utility one; else the first.
+    const activity = activities.find(a => /disengage/i.test(a.name ?? ""))
+      ?? activities.find(a => a.type === "utility") ?? activities[0];
+    return { itemId: item.id, activityId: activity.id, name: item.name };
+  }
+  return null;
+}

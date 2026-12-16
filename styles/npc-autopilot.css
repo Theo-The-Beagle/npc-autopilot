@@ -36,3 +36,10 @@
   border-top: 1px solid var(--color-border-light-tertiary, #8885);
   font-style: italic;
 }
+.npc-autopilot-card .npca-note {
+  font-size: 0.85em;
+  opacity: 0.85;
+  border-left: 2px solid #f0c05a;
+  padding-left: 4px;
+}
+.npc-autopilot-card .npca-status div + div { margin-top: 2px; }

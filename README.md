@@ -3,14 +3,38 @@
 A Foundry VTT module for the dnd5e system that plays NPC turns in combat, so the GM only runs the creatures that matter.
 
 - **Foundry:** v14 (verified 14.370) · **System:** dnd5e 6.1.1 · **No Midi QOL needed.**
-- **Stage 1 (this release):** melee attackers. The NPC picks the nearest enemy it can see (measured along the path it would walk, round walls), moves, and attacks with its best single melee attack.
+- **Stage 2 (this release):** Multiattack, ranged and thrown attacks, keeping distance, opportunity-attack avoidance (Disengage when it's worth it), Intelligence bands, tactics profiles and conditions.
+
+## How it decides
+
+It tries every space it could move to, every enemy it can see and every way it can attack (each Multiattack routine,
+or a single attack), and scores each: expected damage (chance to hit × average damage), plus bonuses for finishing a
+target off, hurt targets (Int 6+) and spellcasters or concentrating enemies (Int 12+), minus the damage it expects
+from opportunity attacks and, for profiles that keep away, from ending where enemies can reach it. The best score is
+the plan; **Next option** on the card shows the next best.
+
+- **Intelligence:** 1–5 goes for the nearest enemy and doesn't reposition or retreat. 6–11 picks the weakest target,
+  avoids opportunity attacks and pulls back when badly hurt. 12+ also goes for casters and concentration.
+- **Tactics profile** (Token HUD robot): Automatic (Archer if its best attack is ranged, otherwise Brute), Brute,
+  Skirmisher, Archer, Caster, Guardian or Coward. Profiles only change the weights.
+- **Multiattack** is read from the feature's text, 2014 and 2024 wording alike. If it can't be read, the NPC makes its
+  best single attack and the card says so.
+- **Ranged attacks** get disadvantage at long range and with an enemy next to the attacker; it won't throw more
+  weapons than it carries.
+- **Conditions** follow the world's dnd5e rules version (2014 or 2024): prone NPCs stand up (half their speed);
+  frightened ones won't move closer to the source (if the module can't tell the source, they stay put and the card
+  says so); charmed ones never attack their charmer (unknown charmer: the turn is yours); stunned, paralyzed,
+  asleep and other creatures that can't act hand the turn to you with a card. Advantage and disadvantage from both
+  creatures' conditions are applied, and hits on paralyzed or unconscious creatures within 5 ft are critical.
+- **Going back a turn** in the tracker never replays an NPC that already had its turn that round, and **pausing the
+  game** holds the autopilot until you unpause.
 
 ## Using it
 
 1. **Turn it on for the scene:** the robot button in the left-hand token controls, or **Ctrl+Alt+N**. It starts off on every scene. Turning it off mid-turn stops at once.
 2. **Set each NPC:** right-click the token, press the robot on the Token HUD, and choose a mode:
    - **Off:** you play it.
-   - **Confirm:** a card only GMs see shows the plan; press **Play it**, **Change target**, **I'll play this turn** or **Skip turn**.
+   - **Confirm:** a card only GMs see shows the plan; press **Play it**, **Next option**, **Change target**, **I'll play this turn** or **Skip turn**.
    - **Auto:** it plays straight away and logs what it did.
 3. If you move the token or use one of its attacks yourself during its turn, the autopilot leaves that turn to you.
 
