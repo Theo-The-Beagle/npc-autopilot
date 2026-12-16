@@ -122,6 +122,16 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
       : t("NPCAUTOPILOT.Card.Attack", { target, attack });
     if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
     if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
+  } else if ( plan.kind === "area" ) {
+    // "Move 10 ft, then Fire Breath (30 ft cone) at Randal and Zanna."
+    const a = plan.area;
+    const what = `<strong>${esc(a.name)}</strong>${a.shapeLabel ? ` (${esc(a.shapeLabel)})` : ""}`;
+    const who = esc(a.caught.map(c => c.name).join(", "));
+    line = plan.moveCost
+      ? t("NPCAUTOPILOT.Card.MoveArea", { distance: plan.moveCost, units, area: what, targets: who })
+      : t("NPCAUTOPILOT.Card.Area", { area: what, targets: who });
+    if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
+    if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
   } else if ( plan.kind === "flee" ) {
     const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
@@ -158,6 +168,18 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
     if ( spent ) expect += " " + (spent.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
       : spent.slot ? t("NPCAUTOPILOT.Card.UsesSlot", { level: spent.level }) : t("NPCAUTOPILOT.Card.UsesDaily"));
   }
+  if ( plan.kind === "area" ) {
+    const a = plan.area;
+    const odds = a.caught.map(c => (c.fail === null ? esc(c.name) : `${esc(c.name)} ${c.fail}%`)).join(", ");
+    expect = a.save
+      ? t(a.save.onSave === "half" ? "NPCAUTOPILOT.Card.ExpectAreaHalf" : "NPCAUTOPILOT.Card.ExpectArea",
+        { damage: plan.expected, ability: abilityName(a.save.ability), dc: a.save.dc, odds })
+      : t("NPCAUTOPILOT.Card.ExpectAreaNoSave", { damage: plan.expected });
+    if ( a.spell?.slot ) expect += " " + (a.spell.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
+      : t("NPCAUTOPILOT.Card.UsesSlot", { level: a.spell.level }));
+    else if ( a.spell?.cost ) expect += " " + t("NPCAUTOPILOT.Card.UsesDaily");
+    if ( a.recharge ) expect += " " + t("NPCAUTOPILOT.Card.UsesRecharge");
+  }
   const notes = (plan.notes ?? []).map(n => `<p class="npca-note">${t(n)}</p>`).join("");
 
   const buttons = `
@@ -179,17 +201,21 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
         </button>`).join("")}
     </div>`;
 
-  // Waiting for a saving throw: who and what, plus the GM's buttons to settle it without waiting.
-  const saveButtons = (status === STATUS.WAITING) && waiting ? `
-    <div class="npca-buttons">
-      <button type="button" data-npca="savefailed"><i class="fa-solid fa-xmark"></i> ${t("NPCAUTOPILOT.Card.SaveFailed")}</button>
-      <button type="button" data-npca="savesaved"><i class="fa-solid fa-shield"></i> ${t(waiting.onSave === "half"
+  // Waiting for saving throws: who and what, plus the GM's buttons to settle each one without waiting.
+  const waitingFor = waiting?.targets ?? (waiting?.target ? [{ id: "", name: waiting.target }] : []);
+  const saveButtons = (status === STATUS.WAITING) && waitingFor.length ? waitingFor.map(w => `
+    <div class="npca-buttons npca-save">
+      ${waitingFor.length > 1 ? `<span class="npca-save-name">${esc(w.name)}</span>` : ""}
+      <button type="button" data-npca="savefailed" data-target-id="${w.id}"><i class="fa-solid fa-xmark"></i>
+        ${t("NPCAUTOPILOT.Card.SaveFailed")}</button>
+      <button type="button" data-npca="savesaved" data-target-id="${w.id}"><i class="fa-solid fa-shield"></i> ${t(waiting.onSave === "half"
         ? "NPCAUTOPILOT.Card.SaveSavedHalf" : "NPCAUTOPILOT.Card.SaveSavedNone")}</button>
-    </div>` : "";
+    </div>`).join("") : "";
   const statusLine = status === STATUS.PENDING ? ""
-    : (status === STATUS.WAITING) && waiting
-      ? `<div class="npca-status"><i class="fa-solid fa-hourglass-half"></i> ${t("NPCAUTOPILOT.Status.WaitingSave",
-        { target: esc(waiting.target), ability: abilityName(waiting.ability), dc: waiting.dc })}</div>`
+    : (status === STATUS.WAITING) && waitingFor.length
+      ? `<div class="npca-status"><i class="fa-solid fa-hourglass-half"></i> ${t(waitingFor.length > 1
+        ? "NPCAUTOPILOT.Status.WaitingSaves" : "NPCAUTOPILOT.Status.WaitingSave",
+        { target: esc(waitingFor.map(w => w.name).join(", ")), ability: abilityName(waiting.ability), dc: waiting.dc })}</div>`
       : `<div class="npca-status">${describeStatus(status, result, plan)}</div>`;
   const band = plan.band ? ` · ${t("NPCAUTOPILOT.Card.Int", { int: plan.int })}` : "";
 
@@ -257,7 +283,7 @@ function describeResult(result, plan, units) {
       : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
     if ( a.save ) {
       // "Sacred Flame → Bob: Dexterity save 12 vs DC 13, failed: 9 damage (applied)."
-      const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM")
+      const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM") : a.save.by === "rule" ? t("NPCAUTOPILOT.Log.SaveAuto")
         : (a.save.total !== null ? t("NPCAUTOPILOT.Log.SaveRoll", { total: a.save.total, dc: a.save.dc }) : "");
       const outcomeKey = !a.save.outcome ? null : a.save.outcome === "failed" ? "NPCAUTOPILOT.Log.SaveFailed"
         : (a.damage ? "NPCAUTOPILOT.Log.SaveHalf" : "NPCAUTOPILOT.Log.SaveNone");
@@ -276,7 +302,7 @@ function describeResult(result, plan, units) {
     else if ( a.deathFailures ) parts.push(t("NPCAUTOPILOT.Log.DeathFailures", { target: esc(a.targetName ?? ""), count: a.deathFailures }));
     else if ( a.hit && a.note2 ) parts.push(t(a.note2, { target: esc(a.targetName ?? "") }));
   }
-  for ( const a of result.attacks ?? [] ) if ( a.note ) parts.push(t(a.note));
+  for ( const note of new Set((result.attacks ?? []).map(a => a.note).filter(Boolean)) ) parts.push(t(note));
   if ( result.note ) parts.push(t(result.note));
   if ( result.stopped ) parts.push(t(`NPCAUTOPILOT.Status.${result.stopped === "moved" || result.stopped === "used"
     ? STATUS.TAKEN_OVER : STATUS.STOPPED}`));

@@ -45,7 +45,8 @@ export class TurnState {
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
     this.pausedMove = false; // Set when pausing the game stopped our move part-way (see onPauseGame).
-    this.saveWait = null;   // While waiting for a target's saving throw: what we're waiting for (see waitForSave).
+    this.saveWaits = new Map(); // While waiting for saving throws: token id -> what we're waiting for (waitForSaves).
+    this.templates = [];    // Instantaneous templates placed this turn, removed when the turn ends (clearTemplates).
     this.onWaiting = null;  // Set by turns.js: called to show "waiting for the save" on the card.
     this.digitalSave = null; // Actor uuid whose save the autopilot is rolling itself (a GM-owned target).
   }
@@ -223,6 +224,7 @@ export async function executePlan(state, plan) {
     if ( !state.live ) return stopped();
     await step(state, delay);
   }
+  if ( plan.kind === "area" ) return playArea(state, plan, result, delay);
   if ( plan.kind !== "attack" ) return result;
 
   // ---- 2. Re-check from where it actually ended up ----------------------------------------------------------
@@ -401,14 +403,13 @@ async function makeAttack(state, attack, targetDoc, delay) {
   // the card without waiting. If the turn ends or the GM steps in first, no damage is applied by the autopilot.
   let multiplier = 1;
   if ( attack.save ) {
-    const outcome = await waitForSave(state, targetDoc, { ...entry.save, origin: usage.message?.id ?? null,
-      activity: useActivity, attackName: attack.name, entry });
-    entry.save.outcome = outcome?.result ?? null;   // "failed", "saved" or null (no answer)
-    entry.save.total = outcome?.total ?? null;      // the save's roll total, when there was a roll
-    entry.save.by = outcome?.by ?? null;            // "roll" (a real save roll) or "gm" (a card button)
+    const outcomes = await waitForSaves(state, [targetDoc], { ...entry.save, origin: usage.message?.id ?? null,
+      activity: useActivity, attackName: attack.name });
+    const outcome = outcomes.get(targetDoc.id) ?? null;
+    recordSave(entry, outcome);
     if ( !outcome ) return { ...entry, hit: false, note: "NPCAUTOPILOT.Log.SaveNoAnswer",
       ...(state.live ? {} : { stopped: state.stopReason ?? "turn" }) };
-    multiplier = outcome.result === "failed" ? 1 : (entry.save.onSave === "half" ? 0.5 : 0);
+    multiplier = saveMultiplier(entry.save, outcome);
     if ( !multiplier ) {
       entry.hit = false;
       entry.damage = 0;
@@ -416,15 +417,42 @@ async function makeAttack(state, attack, targetDoc, delay) {
     }
   }
 
-  // ---- Apply damage ---------------------------------------------------------------------------------------------
-  // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
-  // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
+  await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier, entry, downed);
+  return entry;
+}
+
+/** Put a save's outcome on a log entry. */
+function recordSave(entry, outcome) {
+  entry.save.outcome = outcome?.result ?? null;   // "failed", "saved" or null (no answer)
+  entry.save.total = outcome?.total ?? null;      // the save's roll total, when there was a roll
+  entry.save.by = outcome?.by ?? null;            // "roll" (a real save roll), "gm" (a card button), "rule" (automatic)
+}
+
+/** Damage multiplier from a save: full on a failure, half or none on a success (as the spell or feature says). */
+function saveMultiplier(save, outcome) {
+  if ( outcome.result === "failed" ) return 1;
+  return save.onSave === "half" ? 0.5 : 0;
+}
+
+/**
+ * Apply rolled damage to one creature (if "Apply damage on a hit" is on), with the death-save rules for a character.
+ * Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
+ * Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP. Half damage (a successful
+ * save) is a multiplier of 0.5, rounded down, as dnd5e's own "half" button does.
+ * @param {TurnState} state
+ * @param {TokenDocument} targetDoc
+ * @param {DamageRoll[]} rolled
+ * @param {ChatMessage|null} damageMessage
+ * @param {number} multiplier
+ * @param {object} entry       The log entry: damage, applied, death-save results are written here.
+ * @param {boolean} downed     It was at 0 HP before this (a character making death saves).
+ */
+async function applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier, entry, downed) {
   const damages = dnd5e.dice.aggregateDamageRolls(rolled, { respectProperties: true }).map(r => ({
     value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
     type: r.options.type,
     properties: new Set(r.options.properties ?? [])
   }));
-  // Half damage is rounded down (dnd5e's own "half" button does the same, with a multiplier of 0.5).
   entry.damage = Math.floor(damages.reduce((sum, d) => sum + Math.max(0, d.value), 0) * multiplier);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
@@ -439,48 +467,232 @@ async function makeAttack(state, attack, targetDoc, delay) {
     entry.applied = true;
     if ( actor.type === "character" ) await deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken });
   } else if ( downed ) entry.note2 = "NPCAUTOPILOT.Log.DeathSaveManual";
-  return entry;
 }
 
 /* -------------------------------------------- */
-/*  Waiting for a saving throw                   */
+/*  Areas: Fireball, a breath weapon             */
 /* -------------------------------------------- */
 
 /**
- * Wait for the target of a save spell to roll its saving throw, and say how it went.
- *
- * - A creature a player owns: the player rolls, however they like: the "Dexterity save" button on the spell's chat
- *   card, their character sheet, or a roll request from the GM (Flash Rolls and the like). The autopilot never
- *   rolls it for them; it just watches chat for that creature's save of the right ability (onSaveMessage).
- * - A creature no player owns (the GM's own NPC): rolled straight away if the "Roll saves for the GM's creatures"
- *   setting is on; otherwise the GM rolls it like any other save.
- * - Either way the GM can settle it from the approval card ("Failed" / "Saved") without waiting.
- * Waiting holds the turn: nothing else happens until there's an answer. It gives up (null) if the turn moves on or
- * the GM takes over.
+ * Play an area plan, the way a GM would at the table:
+ *   1. use the spell or feature (its chat card; spends the slot, the daily use or the breath weapon's charge),
+ *   2. place its template where the planner chose (the same Region dnd5e makes when you place one by hand),
+ *   3. roll damage once for everyone,
+ *   4. each creature caught makes its own save (players roll theirs; see waitForSaves), and takes full or half.
  * @param {TurnState} state
- * @param {TokenDocument} targetDoc
- * @param {object} info   {ability, dc, onSave, origin, activity, attackName, entry}
- * @returns {Promise<{result: "failed"|"saved", total: number|null, by: "roll"|"gm"}|null>}
+ * @param {object} plan     With plan.area (planner.js finish()).
+ * @param {object} result   The turn's result, filled in here.
+ * @param {number} delay
  */
-export async function waitForSave(state, targetDoc, info) {
-  const actor = targetDoc.actor;
-  if ( !actor ) return null;
-  const wait = { tokenId: targetDoc.id, actorId: actor.id, ability: info.ability, dc: info.dc, since: Date.now(),
-    resolve: null };
-  const promise = new Promise(resolve => wait.resolve = resolve);
-  state.saveWait = wait;
+async function playArea(state, plan, result, delay) {
+  const tokenDoc = state.tokenDoc;
+  const combat = state.combat;
+  const stopped = () => ({ ...result, stopped: state.stopReason ?? "turn" });
+
+  // Re-check from where it actually ended up (terrain or a creature may have stopped it short): the same area,
+  // aimed again from this spot.
+  const now = buildPlan(tokenDoc, combat, { stayPut: true, choice: plan.choice });
+  if ( (now.kind !== "area") || (now.area.key !== plan.area.key) ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
+  const area = now.area;
+
+  const item = tokenDoc.actor.items.get(area.itemId);
+  const activity = item?.system.activities?.get(area.activityId);
+  if ( !activity ) return { ...result, note: "NPCAUTOPILOT.Log.Missing" };
+  const targets = area.caught.map(c => tokenDoc.parent.tokens.get(c.id)).filter(Boolean);
+
+  const previousTargets = Array.from(game.user.targets).map(t => t.id);
+  state.executing = true;
+  try {
+    // dnd5e records the targeted tokens on the card (so a player's save button there rolls for their character).
+    canvas.tokens.setTargets(targets.map(t => t.id), { mode: "replace" });
+
+    // ---- 1. Use it ------------------------------------------------------------------------------------------------
+    // create.measuredTemplate: false: we place the template ourselves (dnd5e would ask someone to click it down).
+    const usageConfig = { subsequentActions: false, create: { measuredTemplate: false } };
+    let useActivity = activity;
+    if ( area.spell?.slot ) usageConfig.spell = { slot: area.spell.slot };
+    if ( area.spell?.castActivityId ) {
+      useActivity = tokenDoc.actor.items.get(area.spell.castItemId)?.system.activities?.get(area.spell.castActivityId);
+      if ( !useActivity ) return { ...result, note: "NPCAUTOPILOT.Log.Missing" };
+    }
+    const usage = await useActivity.use(usageConfig, { configure: false }, {});
+    if ( !usage ) return { ...result, note: "NPCAUTOPILOT.Log.UseFailed" };
+    if ( !state.live ) return stopped();
+
+    // ---- 2. Place the template ------------------------------------------------------------------------------------
+    const region = await placeTemplate(state, activity, area);
+    result.area = { name: area.name, regionId: region?.id ?? null, caught: area.caught.map(c => c.name) };
+    await step(state, delay);
+    if ( !state.live ) return stopped();
+
+    // ---- 3. Damage, once for everyone ---------------------------------------------------------------------------
+    const linked = { data: { system: { origin: usage.message?.id } } };
+    const config = {};
+    if ( area.spell?.scaling ) config.scaling = area.spell.scaling;
+    const rolled = await activity.rollDamage(config, { configure: false }, foundry.utils.deepClone(linked));
+    if ( !rolled?.length ) return { ...result, note: "NPCAUTOPILOT.Log.RollFailed" };
+    const damageMessage = rolled[0].parent ?? null;
+    await step(state, delay);
+
+    // ---- 4. Saves, then damage for each creature as its answer comes in -----------------------------------------
+    const entries = new Map(targets.map(t => [t.id, {
+      name: area.name, targetName: t.name, area: true, attacked: true, hit: true, damage: 0, applied: false,
+      note: null, stopped: null, autoHit: !area.save,
+      save: area.save ? { ability: area.save.ability, dc: area.save.dc, onSave: area.save.onSave } : null,
+      downed: isDowned(t.combatant ?? { actor: t.actor })
+    }]));
+    const apply = async (doc, outcome) => {
+      const entry = entries.get(doc.id);
+      let multiplier = 1;
+      if ( entry.save ) {
+        recordSave(entry, outcome);
+        if ( !outcome ) { entry.hit = false; entry.note = "NPCAUTOPILOT.Log.SaveNoAnswer"; return; }
+        multiplier = saveMultiplier(entry.save, outcome);
+        if ( !multiplier ) { entry.hit = false; return; }
+      }
+      await applyRolledDamage(state, doc, rolled, damageMessage, multiplier, entry, entry.downed);
+    };
+    if ( area.save ) {
+      await waitForSaves(state, targets, { ...area.save, origin: usage.message?.id ?? null, activity,
+        attackName: area.name }, apply);
+    } else {
+      for ( const t of targets ) await apply(t, null);
+    }
+    for ( const e of entries.values() ) { delete e.downed; result.attacks.push(e); }
+    if ( !state.live ) return stopped();
+    return result;
+  } finally {
+    state.executing = false;
+    canvas.tokens.setTargets(previousTargets, { mode: "replace" });
+  }
+}
+
+/**
+ * Create the template the way dnd5e does when someone places it by hand (TemplatePlacement.fromActivity in dnd5e
+ * 6.1.1): a Region with the activity's flags, coloured for the user, that walls cut off ("move" restriction), and
+ * dnd5e's hooks either side so other modules see it as a normal template. Instantaneous areas (a breath, Fireball)
+ * are removed again when the autopilot ends the turn; lasting ones stay for the GM.
+ * @returns {Promise<RegionDocument|null>}
+ */
+async function placeTemplate(state, activity, area) {
+  const scene = state.tokenDoc.parent;
+  const item = activity.item;
+  const shapes = [foundry.utils.deepClone(area.region)];
+  if ( shapes[0].type === "emanation" ) {
+    // Drawn around the token where it stands now.
+    const t = state.tokenDoc;
+    Object.assign(shapes[0].base, { x: t.x, y: t.y, width: t.width, height: t.height, shape: t.shape });
+  }
+  const target = activity.target?.template ?? {};
+  const data = {
+    name: `${item.name} [${game.user.name}]`,
+    color: game.user.color,
+    shapes,
+    restriction: { enabled: true, type: "move" },
+    attachment: { token: (shapes[0].type === "emanation") && !target.stationary ? state.tokenDoc.id : undefined },
+    visibility: CONST.REGION_VISIBILITY.ALWAYS,
+    highlightMode: "coverage",
+    flags: { dnd5e: {
+      activity: activity.uuid,
+      dimensions: { size: target.size, width: target.width, height: target.height, units: scene.grid.units },
+      item: item.uuid,
+      origin: activity.getUsageToken?.()?.uuid ?? state.tokenDoc.uuid,
+      spellLevel: area.spell?.level ?? item.system.level ?? null
+    }, [MODULE_ID]: { autopilot: true } }
+  };
+  if ( canvas.level?.id ) data.levels = [canvas.level.id];
+  // dnd5e.createMeasuredTemplate(activity, regionData): other modules may adjust the data, or stop it (false).
+  if ( Hooks.call("dnd5e.createMeasuredTemplate", activity, [data]) === false ) return null;
+  const [region] = await scene.createEmbeddedDocuments("Region", [data]);
+  Hooks.callAll("dnd5e.postCreateMeasuredTemplate", activity, [region]);
+  // Instantaneous (or no duration: a breath weapon): tidy it away at the end of the turn.
+  const units = item.system.duration?.units;
+  if ( region && (!units || (units === "inst")) ) state.templates.push(region.id);
+  return region ?? null;
+}
+
+/**
+ * Remove the instantaneous templates the autopilot placed this turn (called when its turn ends).
+ * @param {TurnState} state
+ */
+export async function clearTemplates(state) {
+  const ids = (state?.templates ?? []).filter(id => state.tokenDoc.parent.regions.has(id));
+  if ( state ) state.templates = [];
+  if ( ids.length ) await state.tokenDoc.parent.deleteEmbeddedDocuments("Region", ids);
+}
+
+/* -------------------------------------------- */
+/*  Waiting for saving throws                    */
+/* -------------------------------------------- */
+
+/**
+ * Wait for each target of a save spell or area to make its saving throw, and say how each went.
+ *
+ * - A creature a player owns: the player rolls, however they like: the save button on the chat card, their
+ *   character sheet, or a roll request from the GM (Flash Rolls and the like). The autopilot never rolls it for
+ *   them; it watches chat for that creature's save of the right ability (onSaveMessage).
+ * - A creature no player owns (the GM's own NPC): rolled straight away if "Roll saves for the GM's creatures" is on;
+ *   otherwise the GM rolls it like any other save.
+ * - A creature that fails automatically (paralyzed, stunned, unconscious or petrified, or a character at 0 HP,
+ *   against a Strength or Dexterity save) isn't asked: it fails, by the rules.
+ * - Either way the GM can settle any of them from the approval card ("Failed" / "Saved") without waiting.
+ * Waiting holds the turn. A target with no answer by the time the turn moves on (or the GM takes over) gets null.
+ * @param {TurnState} state
+ * @param {TokenDocument[]} targetDocs
+ * @param {object} info   {ability, dc, onSave, origin, activity, attackName}
+ * @param {(doc: TokenDocument, outcome: object|null) => Promise<void>} [onSettled]  Called as each answer comes in
+ *                                                                                    (one at a time, in order).
+ * @returns {Promise<Map<string, {result: "failed"|"saved", total: number|null, by: string}|null>>}  By token id.
+ */
+export async function waitForSaves(state, targetDocs, info, onSettled) {
+  const outcomes = new Map();
+  let chain = Promise.resolve(); // onSettled calls run one after another, never at the same time.
+  const mine = [];
+  for ( const doc of targetDocs ) {
+    if ( !doc.actor ) { outcomes.set(doc.id, null); continue; }
+    const wait = { tokenId: doc.id, actorId: doc.actor.id, name: doc.name, ability: info.ability, dc: info.dc,
+      since: Date.now(), resolve: null };
+    wait.promise = new Promise(resolve => wait.resolve = resolve).then(outcome => {
+      outcomes.set(doc.id, outcome);
+      chain = chain.then(() => onSettled?.(doc, outcome)).catch(err => console.error("NPC Autopilot |", err));
+      return outcome;
+    });
+    state.saveWaits.set(doc.id, wait);
+    mine.push(wait);
+  }
+  const pending = () => mine.filter(w => state.saveWaits.get(w.tokenId) === w);
+  const showWaiting = () => {
+    const left = pending();
+    if ( left.length && state.onWaiting ) return state.onWaiting({ targets: left.map(w => ({ id: w.tokenId, name: w.name })),
+      ability: info.ability, dc: info.dc, onSave: info.onSave, attackName: info.attackName });
+  };
+  for ( const w of mine ) w.onSettle = () => { if ( pending().length ) showWaiting(); };
 
   // Ends the wait early if the turn moves on or is stopped (checked twice a second).
-  const watchdog = setInterval(() => { if ( !state.live ) settleSave(state, null); }, 500);
+  const watchdog = setInterval(() => {
+    if ( state.live ) return;
+    for ( const w of pending() ) settleSave(state, null, w.tokenId);
+  }, 500);
 
   try {
-    if ( !actor.hasPlayerOwner && game.settings.get(MODULE_ID, "rollGMSaves") ) {
-      // The GM's own creature: roll its save now, exactly as the spell card's save button would.
-      // Actor5e#rollSavingThrow(config, dialog, message); system.origin links the roll to the spell's card.
-      const speaker = ChatMessage.getSpeaker({ actor, token: targetDoc });
+    const rollForGM = game.settings.get(MODULE_ID, "rollGMSaves");
+    for ( const w of mine ) {
+      const doc = targetDocs.find(d => d.id === w.tokenId);
+      const actor = doc.actor;
+      // Fails automatically: no roll to wait for.
+      const helpless = isDowned(doc.combatant ?? { actor })
+        || ["paralyzed", "stunned", "unconscious", "petrified"].some(st => actor.statuses.has(st));
+      if ( helpless && ["str", "dex"].includes(info.ability) ) {
+        settleSave(state, { result: "failed", total: null, by: "rule" }, w.tokenId);
+        continue;
+      }
+      if ( actor.hasPlayerOwner || !rollForGM ) continue;
+      // The GM's own creature, with the setting on: roll its save now, exactly as the card's save button would.
+      // Actor5e#rollSavingThrow(config, dialog, message); system.origin links the roll to the card. It's the
+      // autopilot's roll, so "Roll NPC dice digitally" covers it too (onPostRollConfiguration).
+      const speaker = ChatMessage.getSpeaker({ actor, token: doc });
       const system = { ...(info.activity?.messageSources ?? {}) };
       if ( info.origin ) system.origin = info.origin;
-      // It's the autopilot's roll, so "Roll NPC dice digitally" covers it too (onPostRollConfiguration).
       state.digitalSave = actor.uuid;
       let rolls;
       try {
@@ -491,54 +703,60 @@ export async function waitForSave(state, targetDoc, info) {
       }
       // onSaveMessage normally catches it; this is a fallback in case the message didn't go through.
       const roll = rolls?.[0];
-      if ( roll && state.saveWait === wait ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed",
-        total: roll.total, by: "roll" });
-    } else if ( state.onWaiting ) {
-      // Show "waiting for Bob's Dexterity save" (with the GM's buttons) on the approval card.
-      await state.onWaiting({ target: targetDoc.name, ability: info.ability, dc: info.dc, onSave: info.onSave,
-        attackName: info.attackName });
+      if ( roll ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed", total: roll.total, by: "roll" }, w.tokenId);
     }
-    return await promise;
+    // Still waiting on someone (a player): say so on the card, with the GM's buttons.
+    await showWaiting();
+    await Promise.all(mine.map(w => w.promise));
+    await chain;
+    return outcomes;
   } finally {
     clearInterval(watchdog);
-    if ( state.saveWait === wait ) state.saveWait = null;
+    for ( const w of mine ) if ( state.saveWaits.get(w.tokenId) === w ) state.saveWaits.delete(w.tokenId);
   }
 }
 
 /**
- * Finish the wait with an answer (or null for none). Safe to call more than once: only the first answer counts.
+ * Settle one creature's save (or, with no token id, the first one still waiting). Only the first answer counts.
  * @param {TurnState} state
- * @param {{result: "failed"|"saved", total: number|null, by: "roll"|"gm"}|null} outcome
+ * @param {{result: "failed"|"saved", total: number|null, by: string}|null} outcome
+ * @param {string} [tokenId]
+ * @returns {boolean} Whether there was a save waiting to settle.
  */
-export function settleSave(state, outcome) {
-  const wait = state?.saveWait;
+export function settleSave(state, outcome, tokenId=null) {
+  const waits = state?.saveWaits;
+  if ( !waits?.size ) return false;
+  const wait = tokenId ? waits.get(tokenId) : waits.values().next().value;
   if ( !wait ) return false;
-  state.saveWait = null;
+  waits.delete(wait.tokenId);
   wait.resolve(outcome);
+  wait.onSettle?.();
   return true;
 }
 
 /**
- * Hook: createChatMessage(message). If the autopilot is waiting for a saving throw, is this it?
+ * Hook: createChatMessage(message). If the autopilot is waiting for saving throws, is this one of them?
  * A dnd5e 6.1.1 save message has type "save", system.ability (the ability rolled) and the speaker of the creature
  * that rolled. We match the creature (by token, or by actor for a linked character) and the ability; whether it
- * came from the spell card or anywhere else doesn't matter. Success is the roll's total against the spell's DC.
+ * came from the chat card or anywhere else doesn't matter. Success is the roll's total against the DC.
  * @param {ChatMessage} message
  */
 export function onSaveMessage(message) {
   if ( !game.user.isActiveGM ) return;
   const state = runner.state;
-  const wait = state?.saveWait;
-  if ( !wait || (message.type !== "save") ) return;
-  if ( message.system?.ability !== wait.ability ) return;
-  const speaker = message.speaker ?? {};
-  const same = (speaker.token === wait.tokenId) || (!speaker.token && (speaker.actor === wait.actorId))
-    || ((speaker.actor === wait.actorId) && (game.actors.get(wait.actorId)?.prototypeToken?.actorLink));
-  if ( !same ) return;
-  if ( (message.timestamp ?? Date.now()) < wait.since - 1000 ) return; // An old save, not this one.
+  if ( !state?.saveWaits?.size || (message.type !== "save") ) return;
   const roll = message.rolls?.[0];
   if ( !roll ) return;
-  settleSave(state, { result: roll.total >= wait.dc ? "saved" : "failed", total: roll.total, by: "roll" });
+  const speaker = message.speaker ?? {};
+  for ( const wait of state.saveWaits.values() ) {
+    if ( message.system?.ability !== wait.ability ) continue;
+    const same = (speaker.token === wait.tokenId)
+      || ((speaker.actor === wait.actorId) && (!speaker.token || !!game.actors.get(wait.actorId)?.prototypeToken?.actorLink));
+    if ( !same ) continue;
+    if ( (message.timestamp ?? Date.now()) < wait.since - 1000 ) continue; // An old save, not this one.
+    settleSave(state, { result: roll.total >= wait.dc ? "saved" : "failed", total: roll.total, by: "roll" }, wait.tokenId);
+    return;
+  }
 }
 
 /**
@@ -614,5 +832,8 @@ export async function endTurn(state) {
   // on, or gone back, while we waited.
   await step(state);
   // state.live: not stopped (toggle, takeover...) and still this NPC's turn.
-  if ( state.live ) await state.combat.nextTurn();
+  if ( state.live ) {
+    await clearTemplates(state);
+    await state.combat.nextTurn();
+  }
 }

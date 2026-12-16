@@ -110,7 +110,14 @@
       "ExpectSaveHalf": "Expect about {damage} damage ({ability} save DC {dc}: {fail}% chance it fails; half damage on a save).",
       "SaveFailed": "Failed: full damage",
       "SaveSavedHalf": "Saved: half damage",
-      "SaveSavedNone": "Saved: no damage"
+      "SaveSavedNone": "Saved: no damage",
+      "Area": "{area} at <strong>{targets}</strong>.",
+      "MoveArea": "Move {distance} {units}, then {area} at <strong>{targets}</strong>.",
+      "ExpectArea": "Expect about {damage} damage in all ({ability} save DC {dc}, chance each fails: {odds}; no damage on a save).",
+      "ExpectAreaHalf": "Expect about {damage} damage in all ({ability} save DC {dc}, chance each fails: {odds}; half damage on a save).",
+      "ExpectAreaNoSave": "Expect about {damage} damage in all (no save).",
+      "UsesRecharge": "Uses its charge (it must recharge before it can use it again).",
+      "ShowArea": "Show area"
     },
     "Status": {
       "running": "Playing…",
@@ -122,7 +129,8 @@
       "stale": "This turn is over.",
       "nothing": "Nothing to do; turn ended.",
       "WaitingSave": "Waiting for {target} to roll a {ability} save (DC {dc}). They can roll from the spell's card or their sheet; or settle it here.",
-      "waiting": "Waiting for a saving throw."
+      "waiting": "Waiting for a saving throw.",
+      "WaitingSaves": "Waiting for saves from {target} ({ability}, DC {dc}). They can roll from the card or their sheets; or settle each one here."
     },
     "Log": {
       "Moved": "Moved {distance} {units}.",
@@ -151,7 +159,8 @@
       "SaveHalf": "saved: {damage} damage (half)",
       "SaveNone": "saved: no damage",
       "Applied": "(applied)",
-      "SaveNoAnswer": "No saving throw came in before the turn ended, so no damage was applied: apply it from the damage card if needed."
+      "SaveNoAnswer": "No saving throw came in before the turn ended, so no damage was applied: apply it from the damage card if needed.",
+      "SaveAuto": " (fails automatically)"
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
@@ -165,7 +174,10 @@
       "Provokes": "it accepts an opportunity attack from {names}",
       "Flee": "it's badly hurt ({hp}/{max} HP), so it pulls back",
       "Downed": "{target} is down, and each hit is a failed death save",
-      "Kill": "it can kill {target}"
+      "Kill": "it can kill {target}",
+      "AreaMany": "it catches {count} enemies ({names})",
+      "AreaOne": "it catches {names}",
+      "AreaNoAllies": "no allies in the area"
     },
     "Note": {
       "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",

@@ -12,7 +12,7 @@ import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
-import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave } from "./executor.js";
+import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave, clearTemplates } from "./executor.js";
 import { postCard, updateCard, STATUS } from "./approval-card.js";
 
 /* -------------------------------------------- */
@@ -44,6 +44,7 @@ export async function onCombatTurnChange(combat, prior, current) {
 
   // Whatever the autopilot was doing for the previous turn stops now.
   const old = runner.state;
+  if ( old && !old.live ) await clearTemplates(old); // Its instantaneous templates (a breath's cone) go now.
   if ( old && !old.stopped && !old.live ) {
     old.stop("turn");
     if ( old.cardId && (game.messages.get(old.cardId)?.getFlag(MODULE_ID, FLAGS.CARD)?.status === STATUS.PENDING) ) {
@@ -170,7 +171,8 @@ export async function onCardAction(message, action, targetId) {
 
   // Settling a save from the card ("Failed: full damage" / "Saved"): hand the answer to the waiting turn.
   if ( ["savefailed", "savesaved"].includes(action) ) {
-    const settled = settleSave(runner.state, { result: action === "savefailed" ? "failed" : "saved", total: null, by: "gm" });
+    const settled = settleSave(runner.state, { result: action === "savefailed" ? "failed" : "saved", total: null, by: "gm" },
+      targetId ?? null);
     // Nobody waiting (the page was reloaded mid-wait, say): the turn is the GM's to finish.
     if ( !settled ) await updateCard(message.id, { status: STATUS.HANDBACK });
     return;

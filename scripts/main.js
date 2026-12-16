@@ -9,6 +9,7 @@
 import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
 import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
+import { updateAreaPreview, clearAreaPreview } from "./area-preview.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
@@ -154,7 +155,11 @@ Hooks.on("updateScene", (scene, changes) => {
 
 Hooks.on("renderTokenHUD", onRenderTokenHUD);
 
-Hooks.on("renderChatMessageHTML", (message, html) => bindCardButtons(message, html, onCardAction));
+Hooks.on("renderChatMessageHTML", (message, html) => {
+  bindCardButtons(message, html, onCardAction);
+  updateAreaPreview(message); // Area plans: show the template on the canvas while the card waits.
+});
+Hooks.on("canvasTearDown", clearAreaPreview); // Changing scene: the preview belongs to the old canvas.
 
 /* -------------------------------------------- */
 /*  Combat                                       */

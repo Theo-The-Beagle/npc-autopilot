@@ -43,3 +43,7 @@
   padding-left: 4px;
 }
 .npc-autopilot-card .npca-status div + div { margin-top: 2px; }
+
+/* Waiting for several saves (an area): one row of buttons per creature, its name first. */
+.npc-autopilot-card .npca-save { align-items: center; }
+.npc-autopilot-card .npca-save-name { font-weight: bold; flex: 0 0 6em; overflow: hidden; text-overflow: ellipsis; }
