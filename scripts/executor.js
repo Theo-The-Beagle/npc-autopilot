@@ -45,6 +45,7 @@ export class TurnState {
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
     this.pausedMove = false; // Set when pausing the game stopped our move part-way (see onPauseGame).
+    this.using = false;     // While useQuietly is using an activity (see onPreRollDamage).
     this.saveWaits = new Map(); // While waiting for saving throws: token id -> what we're waiting for (waitForSaves).
     this.templates = [];    // Instantaneous templates placed this turn, removed when the turn ends (clearTemplates).
     this.onWaiting = null;  // Set by turns.js: called to show "waiting for the save" on the card.
@@ -313,7 +314,7 @@ async function makeAttack(state, attack, targetDoc, delay) {
       if ( !useActivity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
     }
   }
-  const usage = await useActivity.use(usageConfig, { configure: false }, {});
+  const usage = await useQuietly(state, useActivity, usageConfig);
   if ( !usage ) return { ...entry, note: "NPCAUTOPILOT.Log.UseFailed" };
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
   await step(state, delay);
@@ -472,6 +473,46 @@ async function applyRolledDamage(state, targetDoc, rolled, damageMessage, multip
 }
 
 /* -------------------------------------------- */
+/*  Using an activity without a second damage roll */
+/* -------------------------------------------- */
+
+/**
+ * Use an activity (post its card, spend its slot or uses) for the autopilot's attack or spell, with no other
+ * module rolling its damage on the side.
+ *
+ * Some modules roll damage as soon as an ability is used: Flash Rolls 5e rolls a save ability's damage (a breath
+ * weapon, Sacred Flame) in dnd5e's postUseActivity hook, which opens dnd5e's Damage Roll dialog for the GM. The
+ * autopilot rolls and applies that damage itself a moment later, so that roll would be a second one. While the use
+ * is in progress, onPreRollDamage below cancels damage rolls for this creature (dnd5e.preRollDamageV2 returning
+ * false stops a roll before its dialog). Only during the use itself: the autopilot's own damage roll comes after,
+ * and a GM clicking a Damage button later is never blocked. The GM's Flash Rolls settings aren't touched.
+ * @param {TurnState} state
+ * @param {Activity} activity
+ * @param {object} usageConfig
+ * @returns {Promise<object|void>}  What activity.use returns.
+ */
+async function useQuietly(state, activity, usageConfig) {
+  state.using = true;
+  try {
+    return await activity.use(usageConfig, { configure: false }, {});
+  } finally {
+    state.using = false;
+  }
+}
+
+/**
+ * Hook: dnd5e.preRollDamageV2(config, dialog, message). See useQuietly.
+ * @returns {boolean|void}  false to cancel the roll.
+ */
+export function onPreRollDamage(config) {
+  const state = runner.state;
+  if ( !state?.using ) return;
+  if ( config.subject?.actor !== state.tokenDoc.actor ) return;
+  console.log("NPC Autopilot | Cancelled a second damage roll while using", config.subject?.item?.name);
+  return false;
+}
+
+/* -------------------------------------------- */
 /*  Recharge                                     */
 /* -------------------------------------------- */
 
@@ -554,7 +595,7 @@ async function playArea(state, plan, result, delay) {
       useActivity = tokenDoc.actor.items.get(area.spell.castItemId)?.system.activities?.get(area.spell.castActivityId);
       if ( !useActivity ) return { ...result, note: "NPCAUTOPILOT.Log.Missing" };
     }
-    const usage = await useActivity.use(usageConfig, { configure: false }, {});
+    const usage = await useQuietly(state, useActivity, usageConfig);
     if ( !usage ) return { ...result, note: "NPCAUTOPILOT.Log.UseFailed" };
     if ( !state.live ) return stopped();
 
