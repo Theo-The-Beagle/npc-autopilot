@@ -542,7 +542,7 @@ function healTargets(snap, ctx, heal) {
     downed: false, self: true, type: self.actor.system.details?.type?.value ?? null }];
   if ( !heal.selfOnly && (ctx.band !== "low") ) out.push(...snap.allies);
   // 2014 Cure Wounds and Healing Word have no effect on undead or constructs.
-  return heal.legacyHeal ? out.filter(w => !["undead", "construct"].includes(w.type)) : out;
+  return heal.skipsUndead ? out.filter(w => !["undead", "construct"].includes(w.type)) : out;
 }
 
 /**

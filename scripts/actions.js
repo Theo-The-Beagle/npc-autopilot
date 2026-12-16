@@ -343,7 +343,7 @@ function castLevels(actor, item, cast) {
  * @property {number} avgHeal       Average hit points restored.
  * @property {number} cost          What spending it is worth when scoring (a slot, a daily use, a potion).
  * @property {object|null} spell    As for damage spells: {level, baseLevel, slot, scaling, castItemId, castActivityId}.
- * @property {boolean} legacyHeal   A 2014 healing spell, which does nothing to undead or constructs.
+ * @property {boolean} skipsUndead  Has no effect on undead or constructs (2014 Cure Wounds and Healing Word say so).
  */
 
 /**
@@ -362,10 +362,12 @@ function castLevels(actor, item, cast) {
 export function listHeals(actor) {
   const out = [];
   const casts = castActivities(actor);
-  const legacy = game.settings.get("dnd5e", "rulesVersion") === "legacy";
   for ( const item of actor.items ) {
     const isSpell = item.type === "spell";
     const cast = isSpell ? (casts.get(item.id) ?? null) : null;
+    // The 2014 healing spells say "This spell has no effect on undead or constructs" (the 2024 ones dropped it). The
+    // item's own text decides, so a world mixing 2014 and 2024 spells gets each one right.
+    const skipsUndead = /no effect on undead or constructs/i.test(item.system.description?.value ?? "");
     for ( const activity of item.system.activities ?? [] ) {
       if ( activity.type !== "heal" ) continue;
       const activation = activity.activation?.type;
@@ -400,7 +402,7 @@ export function listHeals(actor) {
             name: (level > baseLevel) && slot ? `${item.name} (${ordinal(level)} level)` : item.name,
             avgHeal: base + Math.max(0, extra),
             cost: (slot || daily) ? slotCost(level) : 0,
-            legacyHeal: legacy && (item.system.source?.rules !== "2024"),
+            skipsUndead,
             spell: { level, baseLevel, slot, scaling, castItemId: cast?.item.id ?? null, castActivityId: cast?.id ?? null }
           });
         }
@@ -418,7 +420,7 @@ export function listHeals(actor) {
         avgHeal: base,
         // A potion or a limited use is worth keeping for when it matters: about as much as a 1st-level slot.
         cost: ((item.type === "consumable") || uses?.max) ? slotCost(1) : 0,
-        legacyHeal: false,
+        skipsUndead,
         spell: null
       });
     }
