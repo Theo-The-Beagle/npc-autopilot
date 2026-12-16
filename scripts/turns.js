@@ -178,13 +178,13 @@ export async function onCardAction(message, action, targetId) {
     switch ( action ) {
       case "play": {
         // Plan again against the same target, from the board as it is now.
-        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.targetId });
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.targetId, gmChoice: plan.gmChoice });
         await runAndLog(state, fresh, card.mode, message.id);
         break;
       }
       case "target": {
         // Re-plan against the GM's choice and show it on the same card; nothing happens until Play it.
-        const fresh = buildPlan(tokenDoc, combat, { targetId });
+        const fresh = buildPlan(tokenDoc, combat, { targetId, gmChoice: true });
         await updateCard(message.id, { plan: fresh, status: STATUS.PENDING });
         break;
       }

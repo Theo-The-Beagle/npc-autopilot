@@ -17,10 +17,11 @@ import { getTactics } from "./token-config.js";
  * @param {TokenDocument} tokenDoc
  * @param {Combat} combat
  * @param {object} [options]
- * @param {string} [options.targetId]   Force this target (the card's "Change target" buttons).
+ * @param {string} [options.targetId]   Force this target (Change target, or replaying a card's plan on Play it).
+ * @param {boolean} [options.gmChoice]  True if the GM picked that target, so the card says so.
  * @returns {object}                    The plan (see the bottom of this function for its fields).
  */
-export function buildPlan(tokenDoc, combat, { targetId }={}) {
+export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -71,6 +72,7 @@ export function buildPlan(tokenDoc, combat, { targetId }={}) {
 
   const { enemy, approach, best } = chosen;
   Object.assign(plan, {
+    gmChoice: !!gmChoice && (enemy.id === targetId), // Kept on the plan so Play it can pass it on.
     targetId: enemy.id,
     targetName: enemy.name,
     targetAC: enemy.ac,
@@ -90,7 +92,7 @@ export function buildPlan(tokenDoc, combat, { targetId }={}) {
       chance: Math.round(best.chance * 100),
       avgDamage: Math.round(best.avgDamage)
     });
-    plan.reason = targetId ? "NPCAUTOPILOT.Reason.GMChoice" : "NPCAUTOPILOT.Reason.Nearest";
+    plan.reason = plan.gmChoice ? "NPCAUTOPILOT.Reason.GMChoice" : "NPCAUTOPILOT.Reason.Nearest";
   } else {
     plan.kind = approach.waypoints.length ? "move" : "none";
     plan.reason = "NPCAUTOPILOT.Reason.OutOfReach";
