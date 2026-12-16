@@ -213,10 +213,16 @@ Hooks.on("combatTurnChange", onCombatTurnChange);
 Hooks.on("combatTurnChange", onTurnForOptions); // Player options: every client decides for itself.
 // Keep an open options window up to date: tokens moving (reach, range, movement left), the character's sheet
 // changing (items, uses, HP), or the turn's movement history being cleared.
-for ( const hook of ["updateToken", "createToken", "deleteToken", "updateActor", "createItem", "updateItem",
-  "deleteItem", "updateCombat", "createActiveEffect", "deleteActiveEffect", "sightRefresh"] ) {
+for ( const hook of ["createToken", "deleteToken", "updateActor", "createItem", "updateItem", "deleteItem",
+  "updateCombat", "createActiveEffect", "deleteActiveEffect"] ) {
   Hooks.on(hook, () => PlayerOptions.refresh());
 }
+// A moving token: once now, and again when it has finished sliding into place (reach and sight are worked out from
+// where the token is drawn, so a redraw part-way through the animation would be out of date).
+Hooks.on("updateToken", tokenDoc => {
+  PlayerOptions.refresh();
+  tokenDoc.object?.movementAnimationPromise?.then(() => PlayerOptions.refresh());
+});
 
 // Combat ended or deleted: let go of the turn in progress.
 Hooks.on("deleteCombat", combat => {
