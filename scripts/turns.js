@@ -72,11 +72,11 @@ export async function onCombatTurnChange(combat, prior, current) {
     if ( runner.legendary?.key === key ) {
       if ( runner.legendary.busy ) return;
     } else if ( movedOn(prior, current) && game.settings.get(MODULE_ID, "legendaryActions") ) {
-      runner.legendary = { key, busy: true };
+      const mine = runner.legendary = { key, busy: true };
       try {
         await runLegendaries(combat, prior.combatantId);
       } finally {
-        runner.legendary.busy = false;
+        mine.busy = false; // This run's mark only (a newer turn may already have its own).
       }
       // The GM moved the tracker on meanwhile: that newer turn has its own hook call.
       if ( (combat.round !== current.round) || (combat.turn !== current.turn) ) return;
@@ -157,40 +157,50 @@ function movedOn(prior, current) {
  */
 async function runLegendaries(combat, endedId) {
   const order = combat.turns;
-  for ( const combatant of order ) {
-    const tokenDoc = combatant.token;
-    if ( (combatant.id === endedId) || !tokenDoc?.actor || !isEligible(tokenDoc) ) continue;
-    if ( !isSceneOn(tokenDoc.parent) || isDown(combatant) ) continue;
-    const mode = getMode(tokenDoc);
-    if ( mode === MODES.OFF ) continue;
-    const left = Number(tokenDoc.actor.system.resources?.legact?.value) || 0;
-    if ( !left ) continue;
-
-    // How many more turns end before its own: with at least as many chances as actions left, it weighs each
-    // option per action spent; otherwise it takes the best it can now.
-    const index = order.findIndex(c => c.id === combatant.id);
-    const chances = (index - combat.turn + order.length) % order.length;
-    const state = new LegendaryState(combat, combatant);
-    runner.state = state;
-    await wait(300); // Let the end-of-turn updates (dnd5e, other modules) settle first.
-    await waitWhilePaused(state);
-    if ( !state.live ) return;
-
-    const plan = buildPlan(tokenDoc, combat, { legendary: { spread: chances >= left } });
-    if ( plan.kind === "none" ) continue; // Nothing worth doing now: no card, it waits for a better moment.
-
-    if ( mode === MODES.CONFIRM ) {
-      const done = new Promise(resolve => state.resolve = resolve);
-      const message = await postCard(plan, { status: STATUS.PENDING, mode });
-      state.cardId = message?.id;
-      await done; // Until Play it / Not now (onLegendaryAction), or the tracker moves on (state.stop).
-    } else {
-      await runAndLog(state, plan, mode, null);
+  const { round, turn } = combat;
+  const sameTurn = () => (combat.round === round) && (combat.turn === turn);
+  try {
+    for ( const combatant of order ) {
+      await legendaryFor(combat, combatant, endedId, order);
+      if ( !sameTurn() ) return; // The GM moved the tracker on: the rest have missed this chance.
     }
-    await clearTemplates(state); // An instant area (Wing Attack) is gone once it's resolved.
-    if ( !state.live ) return;
+  } finally {
+    if ( runner.state instanceof LegendaryState ) runner.state = null;
   }
-  if ( runner.state instanceof LegendaryState ) runner.state = null;
+}
+
+/** One creature's chance at a legendary action (see runLegendaries). */
+async function legendaryFor(combat, combatant, endedId, order) {
+  const tokenDoc = combatant.token;
+  if ( (combatant.id === endedId) || !tokenDoc?.actor || !isEligible(tokenDoc) ) return;
+  if ( !isSceneOn(tokenDoc.parent) || isDown(combatant) ) return;
+  const mode = getMode(tokenDoc);
+  if ( mode === MODES.OFF ) return;
+  const left = Number(tokenDoc.actor.system.resources?.legact?.value) || 0;
+  if ( !left ) return;
+
+  // How many more turns end before its own: with at least as many chances as actions left, it weighs each
+  // option per action spent; otherwise it takes the best it can now.
+  const index = order.findIndex(c => c.id === combatant.id);
+  const chances = (index - combat.turn + order.length) % order.length;
+  const state = new LegendaryState(combat, combatant);
+  runner.state = state;
+  await wait(300); // Let the end-of-turn updates (dnd5e, other modules) settle first.
+  await waitWhilePaused(state);
+  if ( !state.live ) return;
+
+  const plan = buildPlan(tokenDoc, combat, { legendary: { spread: chances >= left } });
+  if ( plan.kind === "none" ) return; // Nothing worth doing now: no card, it waits for a better moment.
+
+  if ( mode === MODES.CONFIRM ) {
+    const done = new Promise(resolve => state.resolve = resolve);
+    const message = await postCard(plan, { status: STATUS.PENDING, mode });
+    state.cardId = message?.id;
+    await done; // Until Play it / Not now (onLegendaryAction), or the tracker moves on (state.stop).
+  } else {
+    await runAndLog(state, plan, mode, null);
+  }
+  await clearTemplates(state); // An instant area (Wing Attack) is gone once it's resolved.
 }
 
 /**
