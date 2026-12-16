@@ -52,23 +52,57 @@ export function movementLeft(tokenDoc) {
  * Enemies are tokens on the other side (hostile against friendly), not dead or down. "Can see" is the NPCs' rule:
  * not hidden by the GM, not invisible (unless it has truesight or blindsight), and no wall that blocks sight between
  * them. Distances are the 5e way on a square grid (spaces between the nearest squares each covers).
+ *
+ * Without the map: Player Pilot's "no canvas" mode (and any player whose screen hasn't drawn this scene) has the
+ * scene's data but no tokens drawn, so Foundry's own sight test can't run. Then the walls are read straight from
+ * the scene (seesWithoutCanvas); distances come from the token documents either way.
  * @param {TokenDocument} tokenDoc
  * @returns {{id: string, name: string, distance: number}[]}  Nearest first.
  */
 export function visibleEnemies(tokenDoc) {
   const scene = tokenDoc.parent;
   const self = tokenDoc.object;
-  if ( !self ) return [];
+  const drawn = !!self && (scene === canvas?.scene);
   const snap = { grid: scene.grid, self: { tokenDoc } }; // What distanceBetween needs.
   const out = [];
   for ( const other of scene.tokens ) {
-    if ( (other === tokenDoc) || !other.actor || !other.object ) continue;
+    if ( (other === tokenDoc) || !other.actor ) continue;
     if ( !areEnemies(tokenDoc, other) ) continue;
     if ( isDown(other.combatant ?? { actor: other.actor, token: other }) ) continue;
-    if ( !canSee(self, other.object) ) continue;
+    if ( drawn ? (!other.object || !canSee(self, other.object)) : !seesWithoutCanvas(tokenDoc, other) ) continue;
     out.push({ id: other.id, doc: other, name: other.name, distance: distanceBetween(snap, { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: other }) });
   }
   return out.sort((a, b) => a.distance - b.distance);
+}
+
+/**
+ * The NPCs' "can see" rule worked out from the scene's data alone, for screens with no map drawn.
+ * Same rules as snapshot.js canSee: hidden tokens and invisible creatures (without truesight or blindsight) are
+ * unseen, and so is anything behind a wall that blocks sight. Walls are read from the scene's Wall documents:
+ * a normal sight wall (or a proximity/distance one) between the two centres blocks; an open door doesn't; a
+ * "limited" wall only blocks with a second one behind it (as Foundry treats them). Wall directions and terrain
+ * heights aren't checked here, so in an unusual map the player's list can be a little more generous than the GM's.
+ * @param {TokenDocument} viewer
+ * @param {TokenDocument} other
+ */
+export function seesWithoutCanvas(viewer, other) {
+  if ( other.hidden ) return false;
+  const senses = viewer.actor?.system.attributes?.senses?.ranges ?? viewer.actor?.system.attributes?.senses ?? {};
+  const specialSight = (Number(senses.truesight) > 0) || (Number(senses.blindsight) > 0);
+  if ( other.actor?.statuses.has("invisible") && !specialSight ) return false;
+  const a = viewer.getCenterPoint();
+  const b = other.getCenterPoint();
+  const { NONE, LIMITED } = CONST.WALL_SENSE_TYPES;
+  let limited = 0;
+  for ( const wall of viewer.parent.walls ) {
+    if ( wall.sight === NONE ) continue;
+    if ( wall.door && (wall.ds === CONST.WALL_DOOR_STATES.OPEN) ) continue;
+    const [x1, y1, x2, y2] = wall.c;
+    if ( !foundry.utils.lineSegmentIntersects(a, b, { x: x1, y: y1 }, { x: x2, y: y2 }) ) continue;
+    if ( (wall.sight === LIMITED) && (++limited < 2) ) continue;
+    return false;
+  }
+  return true;
 }
 
 /* -------------------------------------------- */
@@ -485,6 +519,38 @@ function describeSuggestion(plan) {
   return { line, why: reasons.length ? t("NPCAUTOPILOT.Card.Why", { reasons: reasons.join("; ") }) : "" };
 }
 
+/**
+ * Screens without the map can't plan (the planner walks routes on the map). So the active GM's screen, which has
+ * it, works out the suggested turn and puts it on the combatant as a flag; the player's window shows that. It's
+ * refreshed as the character moves (main.js calls this with the window refreshes) and only written when it changes.
+ */
+export const shareSuggestion = foundry.utils.debounce(async () => {
+  if ( !game.user.isActiveGM || (game.settings.get(MODULE_ID, "playerPlan") !== "all") ) return;
+  const combat = game.combat;
+  const combatant = combat?.combatant;
+  const tokenDoc = combatant?.token;
+  if ( !combat?.started || !tokenDoc?.actor?.hasPlayerOwner || (tokenDoc.parent !== canvas.scene) ) return;
+  if ( isDown(combatant) ) return;
+  const enemies = visibleEnemies(tokenDoc);
+  if ( conditionState(tokenDoc, enemies).noActions ) return;
+  const plan = suggestTurn(tokenDoc, movementLeft(tokenDoc).used);
+  if ( !plan ) return;
+  const shared = { ...describeSuggestion(plan), keys: [...suggestedKeys(plan)], round: combat.round, turn: combat.turn,
+    x: tokenDoc.x, y: tokenDoc.y };
+  const old = combatant.getFlag(MODULE_ID, "suggestion");
+  if ( JSON.stringify(old) === JSON.stringify(shared) ) return;
+  await combatant.setFlag(MODULE_ID, "suggestion", shared);
+}, 400);
+
+/** The suggestion the GM's screen shared, if it's for this turn and where the token stands now. */
+function sharedSuggestion(tokenDoc) {
+  const combat = tokenDoc.combatant?.combat;
+  const shared = tokenDoc.combatant?.getFlag(MODULE_ID, "suggestion");
+  if ( !shared || !combat || (shared.round !== combat.round) || (shared.turn !== combat.turn) ) return null;
+  if ( (shared.x !== tokenDoc.x) || (shared.y !== tokenDoc.y) ) return null; // It moved: the GM's update is on its way.
+  return shared;
+}
+
 /** The items the suggestion uses, to mark them in the lists ("itemId.activityId"). */
 function suggestedKeys(plan) {
   const keys = new Set();
@@ -586,15 +652,19 @@ export class PlayerOptions extends ApplicationV2 {
     const enemies = visibleEnemies(tokenDoc);
     const cond = conditionState(tokenDoc, enemies);
     const movement = movementLeft(tokenDoc);
-    const plan = showsPlan() && !cond.noActions ? suggestTurn(tokenDoc, movement.used) : null;
+    // The suggested turn: planned here if this screen has the map, else the one the GM's screen shared.
+    const drawn = !!tokenDoc.object && (tokenDoc.parent === canvas?.scene);
+    const plan = showsPlan() && !cond.noActions && drawn ? suggestTurn(tokenDoc, movement.used) : null;
+    const shared = showsPlan() && !cond.noActions && !drawn ? sharedSuggestion(tokenDoc) : null;
     // "Run this turn": the GM, with the PC autopilot setting on, on this character's turn, and it can act.
     const combat = tokenDoc.combatant?.combat;
     const canRun = game.user.isGM && isEligible(tokenDoc) && !!combat?.started
       && (combat.combatant?.tokenId === tokenDoc.id) && !cond.noActions && !isDown(tokenDoc.combatant);
     return {
       plan,
+      shared,
       canRun,
-      suggested: suggestedKeys(plan),
+      suggested: shared ? new Set(shared.keys) : suggestedKeys(plan),
       canUse: tokenDoc.actor.isOwner,
       cond,
       movement,
@@ -672,8 +742,8 @@ export class PlayerOptions extends ApplicationV2 {
 
     // The suggested turn (if the setting shows it to this user).
     let suggestion = "";
-    if ( context.plan ) {
-      const { line, why } = describeSuggestion(context.plan);
+    if ( context.plan || context.shared ) {
+      const { line, why } = context.shared ?? describeSuggestion(context.plan);
       suggestion = `<div class="npca-suggestion"><div class="npca-suggestion-head"><i class="fa-solid fa-star"></i>
         ${t("NPCAUTOPILOT.PCPlan.Title")}</div><div>${line}</div>${why ? `<div class="npca-dim">${why}</div>` : ""}</div>`;
     }
@@ -739,8 +809,10 @@ export class PlayerOptions extends ApplicationV2 {
  */
 function showsFor(tokenDoc) {
   const actor = tokenDoc?.actor;
-  if ( !actor?.hasPlayerOwner ) return false;
-  return game.user.isGM || actor.testUserPermission(game.user, "OWNER");
+  if ( !actor ) return false;
+  // The GM: any player character, including one only the GM owns (a character run for a small party).
+  if ( game.user.isGM ) return actor.hasPlayerOwner || (actor.type === "character");
+  return actor.hasPlayerOwner && actor.testUserPermission(game.user, "OWNER");
 }
 
 /**
@@ -764,7 +836,10 @@ export function onTurnForOptions(combat) {
 export function toggleOptions() {
   if ( PlayerOptions.current ) return PlayerOptions.current.close();
   const controlled = canvas.tokens?.controlled.map(t => t.document).find(showsFor);
-  const own = game.user.character?.getActiveTokens(false, true).find(d => d.parent === canvas.scene);
+  // Your own character's token: on the scene you're looking at, or (no map on this screen) the active scene.
+  const scene = canvas?.scene ?? game.scenes.active;
+  const character = game.user.character;
+  const own = character ? scene?.tokens.find(d => d.actor === character || (d.actorLink && (d.actorId === character.id))) : null;
   const turn = game.combat?.combatant?.token;
   const tokenDoc = controlled ?? own ?? (showsFor(turn) ? turn : null);
   if ( !tokenDoc ) return ui.notifications.info(t("NPCAUTOPILOT.Options.PickToken"));

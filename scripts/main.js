@@ -10,7 +10,7 @@ import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
 import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import { updateAreaPreview, clearAreaPreview } from "./area-preview.js";
-import { PlayerOptions, onTurnForOptions, toggleOptions } from "./player-options.js";
+import { PlayerOptions, onTurnForOptions, toggleOptions, shareSuggestion } from "./player-options.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
@@ -254,13 +254,18 @@ Hooks.on("combatTurnChange", onTurnForOptions); // Player options: every client 
 // changing (items, uses, HP), or the turn's movement history being cleared.
 for ( const hook of ["createToken", "deleteToken", "updateActor", "createItem", "updateItem", "deleteItem",
   "updateCombat", "createActiveEffect", "deleteActiveEffect"] ) {
-  Hooks.on(hook, () => PlayerOptions.refresh());
+  Hooks.on(hook, () => { PlayerOptions.refresh(); shareSuggestion(); });
 }
 // A moving token: once now, and again when it has finished sliding into place (reach and sight are worked out from
 // where the token is drawn, so a redraw part-way through the animation would be out of date).
 Hooks.on("updateToken", tokenDoc => {
   PlayerOptions.refresh();
-  tokenDoc.object?.movementAnimationPromise?.then(() => PlayerOptions.refresh());
+  tokenDoc.object?.movementAnimationPromise?.then(() => { PlayerOptions.refresh(); shareSuggestion(); });
+});
+// Screens without the map show the suggested turn the GM's screen shares (player-options.js shareSuggestion).
+Hooks.on("combatTurnChange", () => shareSuggestion());
+Hooks.on("updateCombatant", (combatant, changes) => {
+  if ( foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.suggestion`) ) PlayerOptions.refresh();
 });
 
 // Combat ended or deleted: let go of the turn in progress.
