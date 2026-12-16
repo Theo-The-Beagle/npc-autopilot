@@ -350,7 +350,8 @@
         "AreaMany": "it catches {count} enemies ({names})",
         "AreaOne": "it catches {names}",
         "AreaNoAllies": "none of your allies are in it",
-        "OutOfReach": "{target} is the nearest enemy, {distance} {units} away by path"
+        "OutOfReach": "{target} is the nearest enemy, {distance} {units} away by path",
+        "Best": "the best target for what you can do this turn: {target}"
       },
       "Reason": {
         "NoEnemies": "You can't see any enemies.",

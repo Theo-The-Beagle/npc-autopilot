@@ -476,6 +476,8 @@ function describeSuggestion(plan) {
   if ( plan.bonus ) line += ` ${t("NPCAUTOPILOT.PCPlan.Bonus", { name: esc(plan.bonus.name) })}`;
 
   const reasons = (plan.why ?? []).filter(w => PC_WHY[w.key]).map(w => t(`NPCAUTOPILOT.PCPlan.Why.${PC_WHY[w.key]}`, safe(w.data)));
+  // Every reason it had gave away HP (it picked a target it can finish off): say the plain part instead.
+  if ( !reasons.length && ["attack", "area"].includes(plan.kind) ) reasons.push(t("NPCAUTOPILOT.PCPlan.Why.Best", { target: esc(plan.targetName) }));
   if ( plan.bonus ) reasons.push(plan.bonus.why);
   if ( (plan.kind === "move") && plan.reasonData?.target ) reasons.push(t("NPCAUTOPILOT.PCPlan.Why.OutOfReach", safe(plan.reasonData)));
   return { line, why: reasons.length ? t("NPCAUTOPILOT.Card.Why", { reasons: reasons.join("; ") }) : "" };
