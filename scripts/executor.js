@@ -515,7 +515,11 @@ async function useHeal(state, heal, targetDoc) {
     }));
     entry.healed = damages.filter(d => d.type in CONFIG.DND5E.healingTypes).reduce((sum, d) => sum + d.value, 0);
     if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
+      // The log shows what it really restored: no creature goes above its maximum.
+      const hp = () => Number(targetDoc.actor.system.attributes.hp.value) || 0;
+      const before = hp();
       await targetDoc.actor.applyDamage(damages, { isDelta: true, originatingMessage: rolls[0].parent ?? null });
+      entry.healed = Math.max(0, hp() - before) || entry.healed;
       entry.applied = true;
     }
     return entry;
