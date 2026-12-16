@@ -74,6 +74,21 @@ Open or close it any time with the list button in the token controls or **Ctrl+A
   **Run this turn** button in the window plays the turn like an NPC on Auto, and the robot on the Token HUD can set a
   character to Confirm or Auto each turn. Players still roll their saves; at 0 HP the turn is always the player's.
 
+## Actions, bonus actions and reactions
+
+With "Track actions, bonus actions and reactions" on, the module counts what each creature in a combat has used
+this turn, player characters and NPCs alike:
+
+- Anything used from the sheet, a chat card, the options window or the autopilot spends its action, bonus action or
+  reaction, going by the activity's activation. An action used outside the creature's own turn (an opportunity attack,
+  a readied action) spends its reaction instead.
+- The Attack action covers all its attacks: the first weapon attack spends the action, and Extra Attack or Multiattack
+  leaves the right number of attacks open before another action is spent. Spell attacks are not weapon attacks.
+- Action Surge adds an action that turn; a Haste effect adds one each turn. Legendary actions have their own count.
+- Everything comes back at the start of the creature's own turn.
+- Pips at the top of the options window show what's left. Click a pip to fix the count by hand, + and − for one more or
+  fewer this turn, and "Per turn" for how many the character usually gets (1 each unless changed).
+
 ## Settings (Configure Settings → NPC Autopilot)
 
 | Setting | Default | What it does |
@@ -88,6 +103,7 @@ Open or close it any time with the list button in the token controls or **Ctrl+A
 | Autopilot for player characters | Off | Let the GM run a player character's turn (Run this turn, or Confirm/Auto on its token) |
 | Ranged attacks against prone targets: always disadvantage | Off | House rule. Off follows the rules: advantage within 5 ft, disadvantage further away |
 | Legendary resistance | Off | On: creatures on Confirm or Auto decide (or ask) whether to use Legendary Resistance on a failed save |
+| Track actions, bonus actions and reactions | Off | Counts what each creature has used this turn and shows pips in the options window |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
