@@ -458,8 +458,8 @@ async function makeAttack(state, attack, targetDoc, delay) {
  * Heal one creature, the way a GM would click through it: use the activity (posts its card, spends the slot, the
  * potion or the use), roll the healing, apply it.
  *  - HealActivity#rollDamage(config, dialog, message) rolls healing (dnd5e marks the message as a healing roll);
- *  - the rolls' type is "healing" (or "temphp"), and Actor5e#applyDamage takes healing as negative damage, exactly
- *    as dnd5e's own "Apply healing" button does (ChatMessage5e#applyChatCardDamage).
+ *  - the rolls' type is "healing" (or "temphp"); Actor5e#applyDamage takes them as positive amounts and heals
+ *    instead of hurting, exactly as dnd5e's own "Apply healing" button does (ChatMessage5e#applyChatCardDamage).
  * If the creature is out of reach after all (the route stopped short), it doesn't use anything.
  * @param {TurnState} state
  * @param {object} heal         plan.heal or plan.bonusHeal: {itemId, activityId, name, spell, range}.
@@ -506,12 +506,14 @@ async function useHeal(state, heal, targetDoc) {
     const config = spell?.scaling ? { scaling: spell.scaling } : {};
     const rolls = await activity.rollDamage(config, { configure: false }, linked);
     if ( !rolls?.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+    // Positive values: Actor5e#calculateDamage turns "healing" into negative damage itself (its invertHealing
+    // option), and adds "temphp" as temporary hit points.
     const damages = dnd5e.dice.aggregateDamageRolls(rolls, { respectProperties: true }).map(r => ({
-      value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
+      value: Math.max(0, r.total),
       type: r.options.type,
       properties: new Set(r.options.properties ?? [])
     }));
-    entry.healed = damages.reduce((sum, d) => sum + Math.max(0, -d.value), 0);
+    entry.healed = damages.filter(d => d.type in CONFIG.DND5E.healingTypes).reduce((sum, d) => sum + d.value, 0);
     if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
       await targetDoc.actor.applyDamage(damages, { isDelta: true, originatingMessage: rolls[0].parent ?? null });
       entry.applied = true;
@@ -550,12 +552,14 @@ function saveMultiplier(save, outcome) {
  * @param {boolean} downed     It was at 0 HP before this (a character making death saves).
  */
 async function applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier, entry, downed) {
+  // Positive values for every type: Actor5e#calculateDamage turns healing types into negative damage itself.
   const damages = dnd5e.dice.aggregateDamageRolls(rolled, { respectProperties: true }).map(r => ({
-    value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
+    value: Math.max(0, r.total),
     type: r.options.type,
     properties: new Set(r.options.properties ?? [])
   }));
-  entry.damage = Math.floor(damages.reduce((sum, d) => sum + Math.max(0, d.value), 0) * multiplier);
+  entry.damage = Math.floor(damages.filter(d => !(d.type in CONFIG.DND5E.healingTypes))
+    .reduce((sum, d) => sum + d.value, 0) * multiplier);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
     const actor = targetDoc.actor;
