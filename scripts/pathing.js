@@ -11,8 +11,8 @@
  *   3. hand it to Token#findMovementPath with constrainOptions.maxCost = speed, so Foundry has the final say on
  *      walls, difficult terrain and blocking creatures. Whatever it returns is what we actually move along.
  *
- * Limits, to keep big maps fast: the search stops at MAX_NODES spaces or at about three moves' distance. An enemy
- * further away than that gets a straight-line approach instead (step 3 only). Gridless scenes always get the
+ * Limits, to keep big maps fast: the search stops at MAX_NODES spaces or at about six moves' distance. An enemy
+ * further away than that gets a straight-line approach instead (step 3 only), ranked as at least that far away. Gridless scenes always get the
  * straight line, so there an NPC can still get stuck behind a wall.
  */
 
@@ -46,7 +46,9 @@ export function findApproaches(snap, reach) {
   const key = o => `${o.i},${o.j}`;
   const start = grid.getOffset({ x: doc.x, y: doc.y });
   const startKey = key(start);
-  const limit = Math.max(self.speed * 3, 90) + reach; // Don't search further than this (scene units).
+  // Don't search further than this (scene units). MAX_NODES is the real guard on speed, so this can be generous:
+  // a route round a long wall is often several times the straight-line distance.
+  const limit = Math.max(self.speed * 6, 240) + reach;
 
   // For each enemy: the grid spaces it covers, and (once found) the cheapest space to attack it from.
   const targets = enemies.map(enemy => ({ enemy, cells: enemy.tokenDoc.getOccupiedGridSpaceOffsets(), goal: null }));
@@ -66,6 +68,7 @@ export function findApproaches(snap, reach) {
   const best = new Map([[startKey, 0]]);    // Space -> cheapest cost found to reach it.
   let explored = 0;
   let capped = false;  // True if the search was cut short, so "not found" may just mean "far away".
+  let searched = 0;    // Cost of the last space expanded: every route not found costs at least this much.
   let remaining = targets.length;
 
   while ( queue.size && remaining ) {
@@ -74,6 +77,7 @@ export function findApproaches(snap, reach) {
     const k = key(node.o);
     if ( node.g > best.get(k) ) continue; // An older, more expensive copy of a space we've already done.
     explored++;
+    searched = node.g;
 
     // Can it attack anyone from here? (It must be able to stop here, unless this is where it already stands.)
     if ( (k === startKey) || freeToStop(node.o) ) {
@@ -115,8 +119,14 @@ export function findApproaches(snap, reach) {
       results.set(target.enemy.id, finishWithFoundry(snap, points, target.goal.g, inReach));
     }
 
-    // Too far for the search: head straight for it and let Foundry stop it at walls.
-    else if ( capped ) results.set(target.enemy.id, straightApproach(snap, target.enemy, reach));
+    // Too far for the search: head straight for it and let Foundry stop it at walls. The real route is at least as
+    // long as the search went (all of it if the queue ran dry, else the last space expanded), so report that rather
+    // than the straight line: otherwise a far enemy behind a wall would look closer than one we found a route to.
+    else if ( capped ) {
+      const approach = straightApproach(snap, target.enemy, reach);
+      approach.totalCost = Math.max(approach.totalCost, queue.size ? searched : limit);
+      results.set(target.enemy.id, approach);
+    }
 
     // Otherwise the search covered everywhere it can walk, and there's no way to this enemy.
   }
