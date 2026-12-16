@@ -300,9 +300,14 @@ async function runAndLog(state, plan, mode, cardId) {
   if ( cardId ) await updateCard(cardId, { plan, status: STATUS.RUNNING });
   // A save spell waiting on the target's saving throw: say so on the card, with the GM's "Failed" / "Saved"
   // buttons. In Auto mode there's no card yet, so post one now (the result is written onto it afterwards).
+  // Two saves can start waiting at the same moment (an area catching two characters): the second waits for the
+  // first one's card to exist and updates it, rather than posting a second card.
+  let posting = null;
   state.onWaiting = async waiting => {
+    if ( posting ) await posting;
     if ( cardId ) return updateCard(cardId, { plan, status: STATUS.WAITING, waiting });
-    const message = await postCard(plan, { status: STATUS.WAITING, mode, waiting });
+    posting = postCard(plan, { status: STATUS.WAITING, mode, waiting });
+    const message = await posting;
     cardId = state.cardId = message?.id ?? null;
   };
   const result = await executePlan(state, plan);
