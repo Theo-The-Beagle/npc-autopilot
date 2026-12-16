@@ -25,6 +25,10 @@ the plan; **Next option** on the card shows the next best.
   wing attacks, Pounce, Fiery Rays). It weighs each option per action it costs while it has plenty of chances left
   before its own turn. On Confirm a card asks first (**Play it**, **Next option**, **Change target**, **Not now**)
   and the next turn waits for it. Detect, Command and the like are left to you.
+- **Legendary resistance** (setting, off by default): when a creature on Confirm or Auto fails a save, it weighs
+  whether to succeed instead. It resists effects and conditions, damage that would drop it to 0 HP, and (with two or
+  more uses left) damage worth a quarter of its HP or concentration. Auto decides and says so in chat; Confirm, or a
+  save it can't read, gets a card with its advice and **Resist** / **Accept the failure**.
 - **Tactics profile** (Token HUD robot): Automatic (Archer if its best attack is ranged, otherwise Brute), Brute,
   Skirmisher, Archer, Caster, Guardian or Coward. Profiles only change the weights.
 - **Multiattack** is read from the feature's text, 2014 and 2024 wording alike. If it can't be read, the NPC makes its
@@ -83,6 +87,7 @@ Open or close it any time with the list button in the token controls or **Ctrl+A
 | Player options: suggested turn | Off | Show the autopilot's suggested turn in that window: to the GM only, or to the player too |
 | Autopilot for player characters | Off | Let the GM run a player character's turn (Run this turn, or Confirm/Auto on its token) |
 | Ranged attacks against prone targets: always disadvantage | Off | House rule. Off follows the rules: advantage within 5 ft, disadvantage further away |
+| Legendary resistance | Off | On: creatures on Confirm or Auto decide (or ask) whether to use Legendary Resistance on a failed save |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |

@@ -596,6 +596,7 @@ function recordSave(entry, outcome) {
   entry.save.outcome = outcome?.result ?? null;   // "failed", "saved" or null (no answer)
   entry.save.total = outcome?.total ?? null;      // the save's roll total, when there was a roll
   entry.save.by = outcome?.by ?? null;            // "roll" (a real save roll), "gm" (a card button), "rule" (automatic)
+  entry.save.resisted = !!outcome?.resisted;      // a failed roll turned into a success by Legendary Resistance
 }
 
 /** Damage multiplier from a save: full on a failure, half or none on a success (as the spell or feature says). */

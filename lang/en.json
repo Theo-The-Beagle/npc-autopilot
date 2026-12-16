@@ -219,7 +219,8 @@
       "Healed": "{name} → {target}: {heal} HP (not applied).",
       "HealApplied": "{name} → {target}: {heal} HP (applied).",
       "HealOutOfReach": "{name}: {target} was out of reach, so it wasn't used.",
-      "Surrendered": "Surrendered."
+      "Surrendered": "Surrendered.",
+      "SaveResisted": " (Legendary Resistance)"
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",

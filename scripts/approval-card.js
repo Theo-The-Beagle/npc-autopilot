@@ -323,7 +323,8 @@ function describeResult(result, plan, units) {
     if ( a.save ) {
       // "Sacred Flame → Bob: Dexterity save 12 vs DC 13, failed: 9 damage (applied)."
       const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM") : a.save.by === "rule" ? t("NPCAUTOPILOT.Log.SaveAuto")
-        : (a.save.total !== null ? t("NPCAUTOPILOT.Log.SaveRoll", { total: a.save.total, dc: a.save.dc }) : "");
+        : (a.save.total !== null ? t("NPCAUTOPILOT.Log.SaveRoll", { total: a.save.total, dc: a.save.dc }) : "")
+        + (a.save.resisted ? t("NPCAUTOPILOT.Log.SaveResisted") : "");
       const outcomeKey = !a.save.outcome ? null : a.save.outcome === "failed" ? "NPCAUTOPILOT.Log.SaveFailed"
         : (a.damage ? "NPCAUTOPILOT.Log.SaveHalf" : "NPCAUTOPILOT.Log.SaveNone");
       if ( outcomeKey ) parts.push(t("NPCAUTOPILOT.Log.Save", { attack: esc(a.name), target: esc(a.targetName ?? ""),
