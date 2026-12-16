@@ -33,7 +33,12 @@ const waiting = new Map();
 function covered(state, kind) {
   const setting = game.settings.get(MODULE_ID, "reactionPause");
   if ( (setting === "off") || ((kind === "spell") && (setting !== "all")) ) return false;
-  return !state.actor?.hasPlayerOwner; // A player character on the autopilot: its enemies are the GM's to react with.
+  return !isPC(state.actor); // A player character on the autopilot: its enemies are the GM's to react with.
+}
+
+/** A player character: owned by a player, or a character the GM runs (as the options window counts them). */
+function isPC(actor) {
+  return !!actor && (actor.hasPlayerOwner || (actor.type === "character"));
 }
 
 /**
@@ -47,7 +52,7 @@ export function whoCanReact(state) {
   const out = [];
   for ( const combatant of combat.combatants ) {
     const actor = combatant.actor;
-    if ( !actor || (actor === state.actor) || !actor.hasPlayerOwner ) continue;
+    if ( !actor || (actor === state.actor) || !isPC(actor) ) continue;
     if ( (Number(actor.system.attributes?.hp?.value) || 0) <= 0 ) continue;
     if ( CANNOT_ACT.some(s => actor.statuses.has(s)) ) continue;
     if ( trackingOn() && (readEconomy(combatant).reaction.left <= 0) ) continue;
