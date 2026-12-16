@@ -87,7 +87,8 @@ export function conditionState(tokenDoc, enemies) {
   const modern = self.modern;
   const speed = Number(actor.system.attributes?.movement?.walk) || 0;
   const label = s => game.i18n.localize(CONFIG.statusEffects.find(e => e.id === s)?.name ?? s);
-  const names = docs => docs.map(d => d.name).join(", ");
+  // Names go into the window as HTML, so they're escaped.
+  const names = docs => foundry.utils.escapeHTML(docs.map(d => d.name).join(", "));
   const notes = [];
   const note = (status, key, data={}) => notes.push(`<strong>${label(status)}</strong>: ${t(`NPCAUTOPILOT.Cond.${key}`, data)}`);
 
@@ -97,8 +98,12 @@ export function conditionState(tokenDoc, enemies) {
     if ( speed > 0 ) note("prone", "Prone", { cost, units: tokenDoc.parent?.grid.units ?? "ft" });
     else note("prone", "ProneStuck");
   }
-  if ( actor.statuses.has("grappled") ) note("grappled", modern ? "Grappled2024" : "Grappled2014",
-    { names: Array.isArray(self.grappledBy) && self.grappledBy.length ? names(self.grappledBy) : "?" });
+  if ( actor.statuses.has("grappled") ) {
+    // 2024: disadvantage against everyone but the grappler. Toggled from the Token HUD there's no grappler on
+    // record, so (like the NPCs) no disadvantage is counted and the note says the rule instead.
+    const grappler = Array.isArray(self.grappledBy) && self.grappledBy.length ? names(self.grappledBy) : null;
+    note("grappled", modern ? (grappler ? "Grappled2024" : "Grappled2024Unknown") : "Grappled2014", { names: grappler });
+  }
   if ( self.restrained ) note("restrained", "Restrained");
   if ( self.blinded ) note("blinded", "Blinded");
   if ( actor.statuses.has("poisoned") ) note("poisoned", "Poisoned");

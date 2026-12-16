@@ -245,10 +245,10 @@
       "RulesHint": "Open the rule"
     },
     "Cond": {
-      "CantAct": "you can't take actions or reactions this turn.",
+      "CantAct": "you can't take actions, bonus actions or reactions this turn.",
       "Prone": "standing up costs {cost} {units} (half your speed). Until you stand, your attacks have disadvantage and crawling costs double.",
       "ProneStuck": "your speed is 0, so you can't stand up; your attacks have disadvantage.",
-      "Grappled2014": "your speed is 0 (grappled by {names}).",
+      "Grappled2014": "your speed is 0.",
       "Grappled2024": "your speed is 0, and your attacks against anyone but {names} have disadvantage.",
       "Restrained": "your speed is 0, your attacks and Dexterity saves have disadvantage, and attacks against you have advantage.",
       "Blinded": "your attacks have disadvantage, and attacks against you have advantage.",
@@ -262,7 +262,8 @@
       "CharmedUnknown": "you can't attack whoever charmed you (the module can't tell who it is).",
       "Exhaustion2014": "dnd5e has applied the penalties for this level (level 1: disadvantage on checks; 2: half speed; 3: disadvantage on attacks and saves).",
       "Exhaustion2024": "-{penalty} to every d20 roll, and {speed} ft less speed (dnd5e has applied it).",
-      "Concentrating": "<strong>Concentrating</strong> on {name}: casting another concentration spell ends it."
+      "Concentrating": "<strong>Concentrating</strong> on {name}: casting another concentration spell ends it.",
+      "Grappled2024Unknown": "your speed is 0, and your attacks against anyone but the creature grappling you have disadvantage (the module can't tell who it is)."
     },
     "Std": {
       "dash": {
