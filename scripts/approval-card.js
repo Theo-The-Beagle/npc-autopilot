@@ -315,6 +315,8 @@ function describeResult(result, plan, units) {
   if ( result.fleeAction ) parts.push(t(result.fleeAction === "dash" ? "NPCAUTOPILOT.Log.Dashed" : "NPCAUTOPILOT.Log.DisengagedAction"));
   if ( result.moved ) parts.push(t("NPCAUTOPILOT.Log.Moved", { distance: result.moved, units }));
   if ( result.surrendered ) parts.push(t("NPCAUTOPILOT.Log.Surrendered"));
+  if ( result.switched ) parts.push(t("NPCAUTOPILOT.Log.Switched", { planned: esc(result.switched.planned),
+    used: esc(result.switched.used), target: esc(result.switched.target ?? "") }));
   if ( result.area?.lasting ) parts.push(t("NPCAUTOPILOT.Log.Lasting", { area: `<strong>${esc(result.area.name)}</strong>` }));
   for ( const a of result.attacks ?? [] ) {
     if ( !a.attacked ) continue;

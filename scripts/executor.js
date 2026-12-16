@@ -323,6 +323,12 @@ async function executeMain(state, plan) {
   let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true, choice: plan.choice, attacksOnly: true,
     legendary });
   if ( now.kind !== "attack" ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
+  // The planned attack isn't possible from here (it was stopped short), so the re-check picked the best one that is:
+  // say so on the log, rather than rolling a different weapon without a word.
+  if ( now.choice !== plan.choice ) {
+    result.switched = { planned: plan.attacks.map(a => a.name).join(", "), used: now.attacks.map(a => a.name).join(", "),
+      target: now.targetName };
+  }
 
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
   state.executing = true;
