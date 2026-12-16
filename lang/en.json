@@ -51,6 +51,26 @@
       "AttacksLeft": "Attack action: {count} more attack(s) without spending another action",
       "PerTurn": "Per turn"
     },
+    "Pause": {
+      "Title": "Reactions?",
+      "Hit": "{attack} hits {target}: {total} vs AC {ac}.",
+      "HitCrit": "{attack} hits {target}: {total} vs AC {ac}, a critical hit.",
+      "HitAuto": "{attack} hits {target}.",
+      "Spell": "About to cast {spell} (level {level}).",
+      "Cantrip": "About to cast {spell}.",
+      "Who": "Characters who can still react:",
+      "HintHit": "Let the players use a reaction from their sheet, then: Blocked if it now misses (Shield, a parry), Half damage for Uncanny Dodge and the like, or Continue.",
+      "HintSpell": "Blocked if it's countered: the spell isn't cast and its slot isn't spent (take the slot off by hand if your rules spend it). Otherwise Continue.",
+      "continue": "Continue",
+      "blocked": "Blocked",
+      "half": "Half damage",
+      "Status": {
+        "continue": "Went ahead.",
+        "blocked": "Blocked by a reaction.",
+        "half": "Hit for half damage.",
+        "gone": "Out of date: the turn ended or the GM took over."
+      }
+    },
     "Settings": {
       "DefaultMode": {
         "Name": "Default mode for hostile tokens",
@@ -102,6 +122,13 @@
       "PCAutopilot": {
         "Name": "Autopilot for player characters",
         "Hint": "For absent players and characters you run yourself. Lets you set a player character's token to Confirm or Auto with the robot button (they're Off until you do), and adds a \"Run this turn\" button to the player options window (GM only). The autopilot then moves the character and rolls its attacks. Players still roll their own saves, and it never takes a turn at 0 HP (death saves stay with the player)."
+      },
+      "ReactionPause": {
+        "Name": "Pause for player reactions",
+        "Hint": "Before an autopiloted creature's hit is rolled for damage (and, if chosen, before it casts a spell), the GM gets a card listing the characters who can still react and their reactions, with Continue, Blocked and Half damage. Only pauses when a character has a reaction on their sheet and (with action tracking on) hasn't used their reaction.",
+        "Off": "Off",
+        "Attacks": "Attacks",
+        "All": "Attacks and spells"
       },
       "TrackActions": {
         "Name": "Track actions, bonus actions and reactions",
@@ -204,6 +231,10 @@
     },
     "Log": {
       "Moved": "Moved {distance} {units}.",
+      "Blocked": "blocked by a reaction",
+      "Halved": ", halved by a reaction",
+      "Countered": "{spell} was countered.",
+      "HealCountered": "{name} was countered.",
       "Attack": "{attack} → {target}: {total} vs AC {ac}, {outcome}.",
       "Hit": "hit for {damage} damage (not applied)",
       "HitApplied": "hit for {damage} damage (applied)",

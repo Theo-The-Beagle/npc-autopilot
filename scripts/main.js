@@ -17,6 +17,7 @@ import {
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
+import { bindPauseButtons } from "./reactions.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -111,6 +112,22 @@ Hooks.once("init", () => {
     type: Boolean,
     default: false,
     onChange: () => PlayerOptions.refresh()
+  });
+
+  // Reaction pause (Stage 6): stop before an autopiloted hit or spell lands, so players can use Shield,
+  // Counterspell and the like. Off by default.
+  game.settings.register(MODULE_ID, "reactionPause", {
+    name: "NPCAUTOPILOT.Settings.ReactionPause.Name",
+    hint: "NPCAUTOPILOT.Settings.ReactionPause.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      off: "NPCAUTOPILOT.Settings.ReactionPause.Off",
+      attacks: "NPCAUTOPILOT.Settings.ReactionPause.Attacks",
+      all: "NPCAUTOPILOT.Settings.ReactionPause.All"
+    },
+    default: "off"
   });
 
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
@@ -288,6 +305,7 @@ Hooks.on("renderTokenHUD", onRenderTokenHUD);
 Hooks.on("renderChatMessageHTML", (message, html) => {
   bindCardButtons(message, html, onCardAction);
   updateAreaPreview(message); // Area plans: show the template on the canvas while the card waits.
+  bindPauseButtons(message, html);  // Reaction pause: Continue / Blocked / Half damage.
   bindResistButtons(message, html); // Legendary resistance cards (resistance.js).
 });
 Hooks.on("canvasTearDown", clearAreaPreview); // Changing scene: the preview belongs to the old canvas.

@@ -20,6 +20,7 @@ import { resistanceCandidate, decideResistance } from "./resistance.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { isDowned } from "./snapshot.js";
 import { trackingOn, combatantForActor, spend } from "./economy.js";
+import { pauseForReactions } from "./reactions.js";
 
 /* -------------------------------------------- */
 /*  The turn in progress                         */
@@ -412,6 +413,12 @@ async function makeAttack(state, attack, targetDoc, delay) {
       if ( !useActivity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
     }
   }
+  // Reaction pause (reactions.js): a chance to Counterspell before the slot is spent.
+  if ( spell ) {
+    const choice = await pauseForReactions(state, { kind: "spell", name: attack.name, level: spellLevel(spell, item) });
+    if ( choice === "gone" ) return { ...entry, stopped: state.stopReason ?? "turn" };
+    if ( choice === "blocked" ) return { ...entry, countered: true };
+  }
   const usage = await useQuietly(state, useActivity, usageConfig);
   if ( !usage ) return { ...entry, note: "NPCAUTOPILOT.Log.UseFailed" };
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
@@ -473,6 +480,21 @@ async function makeAttack(state, attack, targetDoc, delay) {
   }
   if ( !entry.hit ) return entry;
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
+
+  // ---- Reaction pause (reactions.js): the hit is known, the damage isn't rolled yet ----------------------------
+  // Not for save spells: there the target's own save decides. "Blocked" turns the hit into a miss (Shield, a
+  // parry); "Half damage" halves what lands (Uncanny Dodge).
+  let reactionMultiplier = 1;
+  if ( !attack.save ) {
+    const choice = await pauseForReactions(state, { kind: "hit", name: attack.name, targetName: targetDoc.name,
+      total: entry.total ?? null, ac, critical: entry.critical });
+    if ( choice === "gone" ) return { ...entry, hit: false, stopped: state.stopReason ?? "turn" };
+    if ( choice === "blocked" ) return { ...entry, hit: false, blocked: true };
+    if ( choice === "half" ) {
+      reactionMultiplier = 0.5;
+      entry.halved = true;
+    }
+  }
   await step(state, delay);
 
   // ---- Roll damage (once per dart for Magic Missile), then apply it ----------------------------------------------
@@ -518,8 +540,17 @@ async function makeAttack(state, attack, targetDoc, delay) {
     }
   }
 
-  await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier, entry, downed);
+  await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier * reactionMultiplier, entry, downed);
   return entry;
+}
+
+/**
+ * The level a spell is cast at, for the reaction pause ("about to cast Fireball (3rd level)"): the slot it spends
+ * ("spell3" -> 3), else the spell's own level.
+ */
+function spellLevel(spell, item) {
+  const fromSlot = Number(String(spell?.slot ?? "").match(/(\d+)$/)?.[1]);
+  return fromSlot || Number(item?.system.level) || 0;
 }
 
 /* -------------------------------------------- */
@@ -563,6 +594,12 @@ async function useHeal(state, heal, targetDoc) {
       useActivity = tokenDoc.actor.items.get(spell.castItemId)?.system.activities?.get(spell.castActivityId);
       if ( !useActivity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
     }
+  }
+  // Reaction pause (reactions.js): a healing spell can be countered too.
+  if ( spell ) {
+    const choice = await pauseForReactions(state, { kind: "spell", name: heal.name, level: spellLevel(spell, item) });
+    if ( choice === "gone" ) return { ...entry, stopped: state.stopReason ?? "turn" };
+    if ( choice === "blocked" ) return { ...entry, note: "NPCAUTOPILOT.Log.HealCountered" };
   }
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
   state.executing = true;
@@ -760,6 +797,13 @@ async function playArea(state, plan, result, delay) {
   if ( !activity ) return { ...result, note: "NPCAUTOPILOT.Log.Missing" };
   const targets = area.caught.map(c => tokenDoc.parent.tokens.get(c.id)).filter(Boolean);
 
+  // Reaction pause (reactions.js): an area spell (Fireball) can be countered before it's cast. Breath weapons and
+  // other features aren't spells, so they don't pause.
+  if ( area.spell ) {
+    const choice = await pauseForReactions(state, { kind: "spell", name: area.name, level: spellLevel(area.spell, item) });
+    if ( choice === "gone" ) return stopped();
+    if ( choice === "blocked" ) return { ...result, countered: area.name };
+  }
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
   state.executing = true;
   try {

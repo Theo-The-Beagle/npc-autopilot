@@ -318,10 +318,13 @@ function describeResult(result, plan, units) {
   if ( result.switched ) parts.push(t("NPCAUTOPILOT.Log.Switched", { planned: esc(result.switched.planned),
     used: esc(result.switched.used), target: esc(result.switched.target ?? "") }));
   if ( result.area?.lasting ) parts.push(t("NPCAUTOPILOT.Log.Lasting", { area: `<strong>${esc(result.area.name)}</strong>` }));
+  if ( result.countered ) parts.push(t("NPCAUTOPILOT.Log.Countered", { spell: esc(result.countered) }));
   for ( const a of result.attacks ?? [] ) {
+    if ( a.countered ) { parts.push(t("NPCAUTOPILOT.Log.Countered", { spell: esc(a.name) })); continue; }
     if ( !a.attacked ) continue;
-    const outcome = !a.hit ? t("NPCAUTOPILOT.Log.Miss")
-      : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
+    const outcome = (!a.hit ? t(a.blocked ? "NPCAUTOPILOT.Log.Blocked" : "NPCAUTOPILOT.Log.Miss")
+      : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage }))
+      + (a.halved ? t("NPCAUTOPILOT.Log.Halved") : "");
     if ( a.save ) {
       // "Sacred Flame → Bob: Dexterity save 12 vs DC 13, failed: 9 damage (applied)."
       const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM") : a.save.by === "rule" ? t("NPCAUTOPILOT.Log.SaveAuto")
