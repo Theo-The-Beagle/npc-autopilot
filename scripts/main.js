@@ -77,6 +77,17 @@ Hooks.once("init", () => {
     default: false
   });
 
+  // Legendary actions: autopiloted creatures with them take one at the end of other creatures' turns. Off by default:
+  // many GMs like to choose these themselves.
+  game.settings.register(MODULE_ID, "legendaryActions", {
+    name: "NPCAUTOPILOT.Settings.LegendaryActions.Name",
+    hint: "NPCAUTOPILOT.Settings.LegendaryActions.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
   // tables never want monsters to surrender.
   game.settings.register(MODULE_ID, "surrender", {

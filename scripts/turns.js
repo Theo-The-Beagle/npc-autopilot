@@ -5,6 +5,9 @@
  *       Confirm: post the approval card and wait   (onCardAction handles the buttons)
  *       Auto:    executePlan, post a log card, end the turn
  *
+ *   any turn ends  ->  each legendary creature on Confirm/Auto may take one legendary action (runLegendaries), and
+ *   only then does the next turn start.
+ *
  * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
  * GM and a Claude session, the turn is only ever played once.
  */
@@ -12,7 +15,8 @@ import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
-import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave, clearTemplates, rollRecharges } from "./executor.js";
+import { runner, TurnState, LegendaryState, executePlan, endTurn, waitWhilePaused, settleSave, clearTemplates,
+  rollRecharges } from "./executor.js";
 import { postCard, updateCard, STATUS } from "./approval-card.js";
 
 /* -------------------------------------------- */
@@ -58,10 +62,25 @@ export async function onCombatTurnChange(combat, prior, current) {
 
   // Already handling exactly this turn? (The hook can fire more than once.)
   const st = runner.state;
-  if ( st && (st.combatId === combat.id) && (st.combatantId === combatant.id) && (st.round === combat.round)
-    && (st.turn === combat.turn) ) return;
+  if ( st && !(st instanceof LegendaryState) && (st.combatId === combat.id) && (st.combatantId === combatant.id)
+    && (st.round === combat.round) && (st.turn === combat.turn) ) return;
 
   try {
+    // Legendary actions first, at the end of the turn that just finished. While they're being played, a repeat of
+    // this hook for the same turn does nothing; once they're done, the new turn starts as usual.
+    const key = `${combat.id}|${combat.round}|${combat.turn}`;
+    if ( runner.legendary?.key === key ) {
+      if ( runner.legendary.busy ) return;
+    } else if ( movedOn(prior, current) && game.settings.get(MODULE_ID, "legendaryActions") ) {
+      runner.legendary = { key, busy: true };
+      try {
+        await runLegendaries(combat, prior.combatantId);
+      } finally {
+        runner.legendary.busy = false;
+      }
+      // The GM moved the tracker on meanwhile: that newer turn has its own hook call.
+      if ( (combat.round !== current.round) || (combat.turn !== current.turn) ) return;
+    }
     await startTurn(combat, combatant);
   } catch ( err ) {
     console.error("NPC Autopilot | Turn failed", err);
@@ -112,6 +131,113 @@ async function startTurn(combat, combatant) {
 
   // ---- Auto mode ----
   await runAndLog(state, plan, mode, null);
+}
+
+/* -------------------------------------------- */
+/*  Legendary actions                            */
+/* -------------------------------------------- */
+
+/**
+ * Did the tracker move forward to a new turn (not back, and not the start of the combat)?
+ * @param {{round: number, turn: number, combatantId: string}} prior
+ * @param {{round: number, turn: number}} current
+ */
+function movedOn(prior, current) {
+  if ( !prior?.combatantId || !current ) return false;
+  return (current.round > prior.round) || ((current.round === prior.round) && (current.turn > prior.turn));
+}
+
+/**
+ * A turn has just ended: each legendary creature on Confirm or Auto (not the one whose turn it was) may take one
+ * legendary action, in initiative order. "Only one legendary action option can be used at a time and only at the end
+ * of another creature's turn" (2014; the 2024 rules say "immediately after another creature's turn").
+ * Confirm: a card waits for Play it / Not now, and the next turn waits for it. Auto: it plays and logs.
+ * @param {Combat} combat
+ * @param {string} endedId   The combatant whose turn just ended.
+ */
+async function runLegendaries(combat, endedId) {
+  const order = combat.turns;
+  for ( const combatant of order ) {
+    const tokenDoc = combatant.token;
+    if ( (combatant.id === endedId) || !tokenDoc?.actor || !isEligible(tokenDoc) ) continue;
+    if ( !isSceneOn(tokenDoc.parent) || isDown(combatant) ) continue;
+    const mode = getMode(tokenDoc);
+    if ( mode === MODES.OFF ) continue;
+    const left = Number(tokenDoc.actor.system.resources?.legact?.value) || 0;
+    if ( !left ) continue;
+
+    // How many more turns end before its own: with at least as many chances as actions left, it weighs each
+    // option per action spent; otherwise it takes the best it can now.
+    const index = order.findIndex(c => c.id === combatant.id);
+    const chances = (index - combat.turn + order.length) % order.length;
+    const state = new LegendaryState(combat, combatant);
+    runner.state = state;
+    await wait(300); // Let the end-of-turn updates (dnd5e, other modules) settle first.
+    await waitWhilePaused(state);
+    if ( !state.live ) return;
+
+    const plan = buildPlan(tokenDoc, combat, { legendary: { spread: chances >= left } });
+    if ( plan.kind === "none" ) continue; // Nothing worth doing now: no card, it waits for a better moment.
+
+    if ( mode === MODES.CONFIRM ) {
+      const done = new Promise(resolve => state.resolve = resolve);
+      const message = await postCard(plan, { status: STATUS.PENDING, mode });
+      state.cardId = message?.id;
+      await done; // Until Play it / Not now (onLegendaryAction), or the tracker moves on (state.stop).
+    } else {
+      await runAndLog(state, plan, mode, null);
+    }
+    await clearTemplates(state); // An instant area (Wing Attack) is gone once it's resolved.
+    if ( !state.live ) return;
+  }
+  if ( runner.state instanceof LegendaryState ) runner.state = null;
+}
+
+/**
+ * A button on a legendary action's card: Play it, Next option, Change target, or Not now.
+ */
+async function onLegendaryAction(message, action, targetId, card) {
+  const { plan } = card;
+  const combat = game.combats.get(plan.combatId);
+  const state = runner.state;
+  // Still waiting for this one? (Not if the tracker moved on, or the page was reloaded.)
+  if ( !combat || !(state instanceof LegendaryState) || (state.combatantId !== plan.combatantId) || !state.live
+    || (state.round !== plan.round) || (state.turn !== plan.turn) ) {
+    await updateCard(message.id, { status: STATUS.STALE });
+    return;
+  }
+  state.cardId = message.id;
+  const tokenDoc = state.tokenDoc;
+  try {
+    switch ( action ) {
+      case "play": {
+        const fresh = buildPlan(tokenDoc, combat, { legendary: {}, targetId: plan.gmChoice ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank });
+        if ( fresh.kind === "none" ) await updateCard(message.id, { plan: fresh, status: STATUS.NOTHING });
+        else await runAndLog(state, fresh, card.mode, message.id);
+        state.finish();
+        break;
+      }
+      case "next":
+      case "target": {
+        const fresh = action === "next"
+          ? buildPlan(tokenDoc, combat, { legendary: {}, targetId: plan.gmChoice ? plan.targetId : undefined,
+            gmChoice: plan.gmChoice, rank: (plan.rank ?? 0) + 1 })
+          : buildPlan(tokenDoc, combat, { legendary: {}, targetId, gmChoice: true });
+        await updateCard(message.id, { plan: fresh, status: STATUS.PENDING });
+        break;
+      }
+      default:
+        // "Not now" (and anything else): no legendary action this time.
+        await updateCard(message.id, { status: STATUS.SKIPPED });
+        state.stop("skip");
+    }
+  } catch ( err ) {
+    console.error("NPC Autopilot | Legendary action failed", err);
+    ui.notifications.error(t("NPCAUTOPILOT.Error", { name: tokenDoc.name }));
+    await updateCard(message.id, { status: STATUS.HANDBACK });
+    state.stop("handback");
+  }
 }
 
 /**
@@ -188,8 +314,9 @@ async function runAndLog(state, plan, mode, cardId) {
     state.cardId = message?.id;
   }
 
-  // End the turn only if the autopilot finished it. If the GM stepped in, the turn is theirs.
-  if ( !result.stopped && !state.stopped ) await endTurn(state);
+  // End the turn only if the autopilot finished it. If the GM stepped in, the turn is theirs. (A legendary action
+  // happens between turns: there's no turn of its own to end.)
+  if ( !plan.legendary && !result.stopped && !state.stopped ) await endTurn(state);
 }
 
 /* -------------------------------------------- */
@@ -209,6 +336,7 @@ export async function onCardAction(message, action, targetId) {
   }
   const card = message.getFlag(MODULE_ID, FLAGS.CARD);
   const { plan } = card;
+  if ( plan.legendary && !["savefailed", "savesaved"].includes(action) ) return onLegendaryAction(message, action, targetId, card);
   const combat = game.combats.get(plan.combatId);
 
   // Settling a save from the card ("Failed: full damage" / "Saved"): hand the answer to the waiting turn.

@@ -151,6 +151,9 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
   } else {
     line = t("NPCAUTOPILOT.Card.Nothing");
   }
+  // A legendary action: "Legendary action (Wing Attack, costs 2): …"
+  if ( plan.legendary?.name ) line = t("NPCAUTOPILOT.Card.Legendary", { name: esc(plan.legendary.name),
+    cost: plan.legendary.cost }) + " " + line;
   // A bonus action that heals, on top: "…, then Healing Word on Cultist (bonus action)."
   if ( plan.bonusHeal ) line += " " + t("NPCAUTOPILOT.Card.BonusHeal", { heal: `<strong>${esc(plan.bonusHeal.name)}</strong>`,
     target: plan.bonusHeal.self ? t("NPCAUTOPILOT.Card.Itself") : esc(plan.bonusHeal.targetName) });
@@ -221,8 +224,8 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
         <i class="fa-solid fa-shuffle"></i> ${t("NPCAUTOPILOT.Card.Next")}</button>
       <button type="button" data-npca="retarget" ${plan.options?.length ? "" : "disabled"}>
         <i class="fa-solid fa-crosshairs"></i> ${t("NPCAUTOPILOT.Card.ChangeTarget")}</button>
-      <button type="button" data-npca="handback"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Card.HandBack")}</button>
-      <button type="button" data-npca="skip"><i class="fa-solid fa-forward"></i> ${t("NPCAUTOPILOT.Card.Skip")}</button>
+      ${plan.legendary ? "" : `<button type="button" data-npca="handback"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Card.HandBack")}</button>`}
+      <button type="button" data-npca="skip"><i class="fa-solid fa-forward"></i> ${t(plan.legendary ? "NPCAUTOPILOT.Card.NotNow" : "NPCAUTOPILOT.Card.Skip")}</button>
     </div>`;
 
   const targets = `
@@ -294,6 +297,8 @@ function describeStatus(status, result, plan) {
   switch ( status ) {
     case STATUS.RUNNING: return `<i class="fa-solid fa-spinner fa-spin"></i> ${t("NPCAUTOPILOT.Status.Running")}`;
     case STATUS.DONE: return describeResult(result, plan, units);
+    case STATUS.SKIPPED: return t(plan.legendary ? "NPCAUTOPILOT.Status.LegendarySkipped" : "NPCAUTOPILOT.Status.skipped");
+    case STATUS.STALE: return t(plan.legendary ? "NPCAUTOPILOT.Status.LegendaryStale" : "NPCAUTOPILOT.Status.stale");
     default: return t(`NPCAUTOPILOT.Status.${status}`);
   }
 }

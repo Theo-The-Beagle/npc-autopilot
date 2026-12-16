@@ -76,6 +76,35 @@ export class TurnState {
   }
 }
 
+/**
+ * A legendary action, taken between other creatures' turns. `combatantId` is the legendary creature, and `round` and
+ * `turn` are the turn that has just started (the moment it acts at). It stays live until the tracker moves on.
+ * `resolve` (set by turns.js while a Confirm card waits) is called when the action is over or stopped.
+ */
+export class LegendaryState extends TurnState {
+  constructor(combat, combatant) {
+    super(combat, combatant);
+    this.resolve = null;
+  }
+
+  get live() {
+    const combat = this.combat;
+    return !this.stopped && !!combat && (combat.round === this.round) && (combat.turn === this.turn);
+  }
+
+  stop(reason) {
+    super.stop(reason);
+    this.finish();
+  }
+
+  /** The legendary action is over (played, skipped or stopped): let the next turn start. */
+  finish() {
+    const resolve = this.resolve;
+    this.resolve = null;
+    resolve?.();
+  }
+}
+
 /* -------------------------------------------- */
 /*  Pausing                                      */
 /* -------------------------------------------- */
@@ -197,9 +226,28 @@ async function executeMain(state, plan) {
     return result;
   }
 
+  // ---- A legendary action that makes another attack (Tail Attack, Pounce): use the feature first --------------------
+  // That posts its card and spends the legendary actions (dnd5e does it from the activation); then the attack itself
+  // is rolled below like any other. (Attacks, spells and areas that are themselves the legendary action spend them
+  // when they're used.)
+  if ( plan.legendary?.linked ) {
+    const activity = tokenDoc.actor.items.get(plan.legendary.itemId)?.system.activities?.get(plan.legendary.activityId);
+    state.executing = true;
+    try {
+      if ( !activity || !(await activity.use({ subsequentActions: false }, { configure: false }, {})) ) {
+        return { ...result, note: "NPCAUTOPILOT.Log.UseFailed" };
+      }
+    } finally {
+      state.executing = false;
+    }
+    if ( !state.live ) return stopped();
+    await step(state, delay);
+  }
+
   // ---- 0. Stand up, Disengage / Dash ---------------------------------------------------------------------------
-  // Prone: standing up costs half its speed (the planner already took that off) and ends the condition.
-  if ( plan.standUp && tokenDoc.actor.statuses.has("prone") ) {
+  // Prone: standing up costs half its speed (the planner already took that off) and ends the condition. Not as a
+  // legendary action: it can only stand up on its own turn.
+  if ( plan.standUp && !plan.legendary && tokenDoc.actor.statuses.has("prone") ) {
     await tokenDoc.actor.toggleStatusEffect("prone", { active: false });
     result.stoodUp = true;
     if ( !state.live ) return stopped();
@@ -269,7 +317,10 @@ async function executeMain(state, plan) {
   // from this spot, to see whether it can still attack and with what.
   // The same choice the card showed (Next option may have picked one that isn't the planner's first), and only
   // single-target attacks: an area spell can't take over half-way through.
-  let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true, choice: plan.choice, attacksOnly: true });
+  // Re-plans stay legendary for a legendary action (a linked one has already spent its actions: `replan`).
+  const legendary = plan.legendary ? { replan: true } : null;
+  let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true, choice: plan.choice, attacksOnly: true,
+    legendary });
   if ( now.kind !== "attack" ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
 
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
@@ -290,7 +341,7 @@ async function executeMain(state, plan) {
 
       // Target down (or gone)? Find the best enemy it can still hit from here, keeping the same weapon if it can.
       if ( !targetDoc?.actor || (Number(targetDoc.actor.system.attributes?.hp?.value) <= 0) ) {
-        const next = buildPlan(tokenDoc, combat, { stayPut: true, attacksOnly: true });
+        const next = buildPlan(tokenDoc, combat, { stayPut: true, attacksOnly: true, legendary });
         if ( next.kind !== "attack" ) break;
         targetId = next.targetId;
         targetDoc = tokenDoc.parent.tokens.get(targetId);
@@ -688,7 +739,7 @@ async function playArea(state, plan, result, delay) {
 
   // Re-check from where it actually ended up (terrain or a creature may have stopped it short): the same area,
   // aimed again from this spot.
-  const now = buildPlan(tokenDoc, combat, { stayPut: true, choice: plan.choice });
+  const now = buildPlan(tokenDoc, combat, { stayPut: true, choice: plan.choice, legendary: plan.legendary ? { replan: true } : null });
   if ( (now.kind !== "area") || (now.area.key !== plan.area.key) ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
   const area = now.area;
 

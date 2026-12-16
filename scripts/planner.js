@@ -34,6 +34,13 @@
  * can't get away from the enemies, an NPC with Int 6+ surrenders instead (world setting "Surrender when cornered",
  * off by default); otherwise it runs as far as it can, as before. A creature that surrendered takes no more turns.
  *
+ * LEGENDARY ACTIONS (Stage 5)
+ * buildPlan with `legendary` plans one legendary action instead of a turn: only its legendary options (actions.js
+ * listLegendary), only what it can afford, from where it stands (or after moving up to half its speed, for Pounce),
+ * no healing, no fleeing and no walking towards anyone if nothing is in reach. When it will get plenty more chances
+ * before its own turn, an option is scored per legendary action it costs, so it doesn't spend two on Wing Attack
+ * when two tail attacks would do more.
+ *
  * TACTICS PROFILES only change the weights (see PROFILES below); they never add special rules.
  *
  * The plan is a plain object (no live documents), so it can be stored on the approval card.
@@ -42,7 +49,7 @@ import { TACTICS, MODULE_ID, FLAGS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, listSpells, listAreaFeatures, listHeals, parseMultiattack, findBonusDisengage, attackMode, hitChance,
+import { listAttacks, listSpells, listAreaFeatures, listHeals, listLegendary, parseMultiattack, findBonusDisengage, attackMode, hitChance,
   saveFailChance, attacksPerAction } from "./actions.js";
 import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
@@ -86,7 +93,7 @@ export function intBand(int) {
  * @returns {object}                    The plan (see makePlan for its fields).
  */
 export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false,
-  attacksOnly=false, usedMovement=0 }={}) {
+  attacksOnly=false, usedMovement=0, legendary=null }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -126,10 +133,18 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
 
   // Weapons and natural attacks, spells it can cast right now (one entry per slot level it could use), and area
   // features like a breath weapon. Areas (Fireball, a cone of fire) are placed separately from the rest.
-  const everything = [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
-  // Healing (actions.js listHeals): none while re-checking an attack mid-turn.
-  const heals = attacksOnly ? [] : listHeals(actor);
-  if ( !everything.length && !heals.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
+  // A legendary action: only its legendary options, and the plan belongs to that creature, not the current turn.
+  if ( legendary ) {
+    plan.legendary = { pending: true };
+    plan.combatantId = combat.combatants.find(c => c.tokenId === tokenDoc.id)?.id ?? null;
+  }
+  const everything = legendary ? listLegendary(actor, { anyCost: !!legendary.replan })
+    : [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
+  // Healing (actions.js listHeals): none while re-checking an attack mid-turn, nor as a legendary action.
+  const heals = (attacksOnly || legendary) ? [] : listHeals(actor);
+  if ( !everything.length && !heals.length ) {
+    return { ...plan, reason: legendary ? "NPCAUTOPILOT.Reason.NoLegendary" : "NPCAUTOPILOT.Reason.NoAttacks" };
+  }
   const attacks = everything.filter(a => !a.area);
   // attacksOnly: re-checking a single-target plan mid-turn (executor), which mustn't turn into an area spell.
   const areas = attacksOnly ? [] : everything.filter(a => a.area);
@@ -137,7 +152,7 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     return { ...plan, reason: snap.enemiesDown ? "NPCAUTOPILOT.Reason.AllDown" : "NPCAUTOPILOT.Reason.NoEnemies" };
   }
 
-  const ctx = makeContext(snap, attacks, plan);
+  const ctx = makeContext(snap, attacks, plan, { legendary: !!legendary });
   plan.int = snap.self.int;
   plan.band = ctx.band;
   // Every finished plan gets the chance of a bonus-action heal on top (addBonusHeal).
@@ -158,14 +173,17 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
 
   // ---- Morale: badly hurt, or its side is losing? Pull back, or give up if it's cornered --------------------------
   // "Next option" on that card (skipFlee) shows what it would do if it stood and fought.
-  if ( !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) ) {
+  if ( !legendary && !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) ) {
     const why = fleeReason(snap, ctx);
     const flee = why ? planFlee(snap, ctx, why) : null;
     if ( flee ) return done({ ...plan, choice: "flee", hasNext: true }, flee);
   }
 
   // ---- Score every (space, target, way of attacking) --------------------------------------------------------------
-  let spaces = stayPut ? reachableSpaces(snap, 0) : reachableSpaces(snap);
+  // A legendary action moves only if the option says so (Pounce: half its speed); otherwise it stays put.
+  const legendaryMove = o => Math.floor((snap.self.speed * (o.legendary?.move ?? 0)) / 5) * 5;
+  const maxMove = legendary ? Math.max(0, ...everything.map(legendaryMove)) : snap.self.speed;
+  let spaces = (stayPut || !maxMove) ? reachableSpaces(snap, 0) : reachableSpaces(snap, maxMove);
   // Frightened: it can't end any closer to the source of its fear than it starts.
   if ( cond.frightenedBy?.length ) {
     const start = { x: tokenDoc.x, y: tokenDoc.y };
@@ -210,6 +228,17 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     }
   }
 
+  // Legendary: drop moves an option doesn't allow, and, with plenty of chances left before its own turn, score each
+  // option per legendary action it costs.
+  if ( legendary ) {
+    const optionOf = c => c.area ? c.area.option : c.best.chosen[0].attack;
+    for ( let i = candidates.length - 1; i >= 0; i-- ) {
+      const c = candidates[i];
+      if ( c.here.space.cost > legendaryMove(optionOf(c)) ) candidates.splice(i, 1);
+      else if ( legendary.spread ) c.score /= optionOf(c).legendary.cost;
+    }
+  }
+
   // Keep the best space for each distinct choice (target + way of attacking, or which area), then rank them. Areas
   // are checked again with Foundry's own shape and walls before one is offered (verifyArea).
   const keyOf = c => c.area ? `area|${c.area.option.key}` : c.heal ? `heal|${c.heal.key}|${c.who.id}`
@@ -245,12 +274,18 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     plan.rank = index;
     plan.hasNext = ranked.length > 1;
     plan.choice = keyOf(pick);
+    if ( legendary ) {
+      const { itemId, activityId, name, cost, linked } = (pick.area ? pick.area.option : pick.best.chosen[0].attack).legendary;
+      plan.legendary = { itemId, activityId, name, cost, linked };
+    }
     if ( pick.area ) return done(plan, areaPlan(snap, ctx, pick, { gmChoice: !!gmChoice && !!targetId }));
     if ( pick.heal ) return done(plan, healPlan(pick));
     return done(plan, attackPlan(snap, ctx, pick, { gmChoice: !!gmChoice && (pick.enemy.id === targetId) }));
   }
 
   // ---- Nobody to hit this turn: move towards a target -------------------------------------------------------------
+  // (A legendary action doesn't walk anywhere: it waits for a better moment.)
+  if ( legendary ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoLegendary" };
   if ( stayPut ) return { ...plan, reason: "NPCAUTOPILOT.Reason.FellShort" };
   return done(plan, movePlan(snap, ctx, approaches, targetId, gmChoice));
 }
@@ -262,19 +297,20 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
 /**
  * Everything about the NPC that doesn't change from space to space.
  */
-function makeContext(snap, attacks, plan) {
+function makeContext(snap, attacks, plan, { legendary=false }={}) {
   const actor = snap.self.actor;
   const profile = PROFILES[plan.tactics] ?? PROFILES[TACTICS.BRUTE];
   const band = intBand(snap.self.int);
 
-  // Ways of attacking: each Multiattack routine, and every single attack on its own (always allowed).
-  const routines = parseMultiattack(actor, attacks);
+  // Ways of attacking: each Multiattack routine, and every single attack on its own (always allowed). A legendary
+  // action is one attack: no Multiattack.
+  const routines = legendary ? [] : parseMultiattack(actor, attacks);
   const hasMultiattack = actor.items.some(i => (i.system.identifier === "multiattack") || /^multiattack\b/i.test(i.name));
-  if ( hasMultiattack && !routines.length ) plan.notes.push("NPCAUTOPILOT.Note.MultiattackUnread");
+  if ( !legendary && hasMultiattack && !routines.length ) plan.notes.push("NPCAUTOPILOT.Note.MultiattackUnread");
   const byKey = new Map(attacks.map(a => [a.key, a]));
   // Player characters (and anything with Extra Attack): the Attack action is that many attacks, each with any
   // weapon (spells don't count: casting is the Magic action).
-  const extra = routines.length ? 1 : attacksPerAction(actor);
+  const extra = (routines.length || legendary) ? 1 : attacksPerAction(actor);
   const weapons = attacks.filter(a => !a.spell && !a.save && !a.autoHit);
   const ways = [
     ...routines.map(r => ({ multiattack: { itemId: r.itemId, activityId: r.activityId, name: r.name },

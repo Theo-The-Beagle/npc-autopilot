@@ -51,15 +51,18 @@
  * dnd5e 6: item.system.activities holds the activities; attack activities have type "attack" and
  * attack.type.value "melee" or "ranged". Ranges live on the weapon: item.system.range {value, long, reach}.
  * @param {Actor5e} actor
+ * @param {object} [options]
+ * @param {string} [options.activation]  "action" (its turn), or "legendary" (legendary actions: listLegendary).
  * @returns {AttackOption[]}
  */
-export function listAttacks(actor) {
+export function listAttacks(actor, { activation="action" }={}) {
   const attacks = [];
+  const usedAs = activationTest(activation);
   for ( const item of actor.items ) {
     if ( item.type === "spell" ) continue; // Spells (Fire Bolt...) come from listSpells, which checks slots and uses.
     for ( const activity of item.system.activities ?? [] ) {
       if ( activity.type !== "attack" ) continue;
-      if ( !["action", ""].includes(activity.activation?.type ?? "") ) continue;
+      if ( !usedAs(activity) ) continue;
       if ( activity.canUse === false ) continue;
       const type = activity.attack?.type?.value === "ranged" ? "ranged" : "melee";
       const r = item.system.range ?? {};
@@ -170,8 +173,9 @@ export function slotCost(level) {
  * @param {Actor5e} actor
  * @returns {AttackOption[]}
  */
-export function listSpells(actor) {
+export function listSpells(actor, { activation="action" }={}) {
   const out = [];
+  const usedAs = activationTest(activation);
   // castLevels decides what each spell can be cast at. Already concentrating? Casting another concentration spell
   // would end the running one (dnd5e ends it without asking when it's cast with no dialog), and the running one is
   // usually still doing its job. So while it holds, only spells without concentration are offered.
@@ -187,7 +191,7 @@ export function listSpells(actor) {
 
     for ( const activity of item.system.activities ?? [] ) {
       if ( !["attack", "damage", "save"].includes(activity.type) ) continue;
-      if ( (activity.activation?.type ?? "action") !== "action" ) continue;
+      if ( !usedAs(activity) ) continue;
       if ( !activity.damage?.parts?.length ) continue;
       // Area spells (Fireball, Cone of Cold) come back with `area` set; the planner places them (areas.js).
       const area = readArea(activity);
@@ -494,19 +498,20 @@ export function readArea(activity) {
  * @param {Actor5e} actor
  * @returns {AttackOption[]}
  */
-export function listAreaFeatures(actor) {
+export function listAreaFeatures(actor, { activation="action" }={}) {
   const out = [];
+  const usedAs = activationTest(activation);
   for ( const item of actor.items ) {
     if ( item.type === "spell" ) continue;
     const itemUses = item.system.uses;
     if ( itemUses?.max && !(itemUses.value > 0) ) continue; // Used up / not recharged.
     for ( const activity of item.system.activities ?? [] ) {
       if ( !["save", "damage"].includes(activity.type) ) continue;
-      if ( (activity.activation?.type ?? "action") !== "action" ) continue;
+      if ( !usedAs(activity) ) continue;
       if ( activity.canUse === false ) continue;
       if ( activity.uses?.max && !(activity.uses.value > 0) ) continue;
       if ( !activity.damage?.parts?.length ) continue;
-      const area = readArea(activity);
+      const area = readArea(activity) ?? aroundSelf(activity, item);
       if ( !area ) continue;
       const save = activity.type === "save" ? {
         ability: activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0] ?? "dex",
@@ -531,6 +536,118 @@ export function listAreaFeatures(actor) {
     }
   }
   return out;
+}
+
+/**
+ * Does an activity get used as this kind of action? "action" also takes activities with no activation set.
+ * @param {string} activation   "action" or "legendary".
+ * @returns {(activity: Activity) => boolean}
+ */
+function activationTest(activation) {
+  if ( activation === "action" ) return activity => ["action", ""].includes(activity.activation?.type ?? "");
+  return activity => activity.activation?.type === activation;
+}
+
+/**
+ * A save that hits "each creature within 10 feet" of the creature, with no area set on the activity (the 2014
+ * dragon's Wing Attack): treated as an emanation of the activity's range around it.
+ * @returns {object|null}  Same shape as readArea's result.
+ */
+function aroundSelf(activity, item) {
+  if ( activity.type !== "save" || activity.target?.template?.type ) return null;
+  const size = Number(activity.range?.value) || 0;
+  if ( !size || (activity.range?.units !== "ft") || activity.target?.affects?.count ) return null;
+  if ( !/each creature within/i.test(item.system.description?.value ?? "") ) return null;
+  return { shape: "emanation", size, width: 0, fromSelf: true, range: 0, label: "" };
+}
+
+/**
+ * @typedef {object} LegendaryInfo
+ * @property {string} itemId       The legendary action's feature (Tail Attack, Wing Attack, Fiery Rays, Pounce).
+ * @property {string} activityId   Its activity: using it spends the legendary actions (dnd5e does that itself).
+ * @property {string} name
+ * @property {number} cost         Legendary actions it costs (activation.value).
+ * @property {boolean} linked      It makes another of the creature's attacks (Tail Attack: "makes a tail attack"),
+ *                                 so the feature is used first to spend the actions, then that attack is rolled.
+ * @property {number} move         Share of its speed it may move first (Pounce: "moves up to half its Speed": 0.5).
+ */
+
+/**
+ * The legendary actions a creature could take right now, as attack, spell and area options (the same shape as
+ * listAttacks / listSpells / listAreaFeatures), each with a `legendary` entry (LegendaryInfo).
+ *
+ * dnd5e 6.1.1 keeps legendary actions in actor.system.resources.legact {max, spent, value}; each option is an
+ * activity with activation.type "legendary" and activation.value its cost, and using it spends them. They come back
+ * at the end of the creature's own turn (NPCData#recoverCombatUses, period "turnEnd").
+ * Read three ways:
+ *  - an attack, spell or area save that is itself the legendary action (Wing Attack; a 2024 dragon's Fiery Rays,
+ *    which casts Scorching Ray: dnd5e's hidden copy of the spell carries the legendary activation);
+ *  - a feature whose text links another attack, "makes a [[/item Tail]] attack" (2014 Tail Attack, 2024 Pounce);
+ *  - anything else (Detect, Command) isn't used by the autopilot.
+ * @param {Actor5e} actor
+ * @param {object} [options]
+ * @param {boolean} [options.anyCost]  Ignore what's left (re-checking a linked action that has already spent it).
+ * @returns {AttackOption[]}
+ */
+export function listLegendary(actor, { anyCost=false }={}) {
+  const left = anyCost ? Infinity : (Number(actor.system.resources?.legact?.value) || 0);
+  if ( !left ) return [];
+  const out = [];
+  const costOf = activity => Math.max(1, Number(activity?.activation?.value) || 1);
+  const usable = (item, activity) => (activity.canUse !== false)
+    && !(activity.uses?.max && !(activity.uses.value > 0)) && !(item.system.uses?.max && !(item.system.uses.value > 0));
+
+  // ---- The action itself attacks, casts or makes creatures save ----------------------------------------------------
+  const direct = [...listAttacks(actor, { activation: "legendary" }), ...listSpells(actor, { activation: "legendary" }),
+    ...listAreaFeatures(actor, { activation: "legendary" })];
+  for ( const option of direct ) {
+    // A cast spell: the cast activity is what's used (and what spends the actions).
+    const itemId = option.spell?.castItemId ?? option.itemId;
+    const activityId = option.spell?.castActivityId ?? option.activityId;
+    const item = actor.items.get(itemId);
+    const activity = item?.system.activities?.get(activityId);
+    if ( !activity || !usable(item, activity) ) continue;
+    const cost = costOf(activity);
+    if ( cost > left ) continue;
+    out.push({ ...option, key: `L:${option.key}`,
+      legendary: { itemId, activityId, name: item.name, cost, linked: false, move: 0 } });
+  }
+
+  // ---- The action makes one of its other attacks ----------------------------------------------------------------
+  const attacks = listAttacks(actor);
+  for ( const item of actor.items ) {
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( (activity.activation?.type !== "legendary") || !["utility", ""].includes(activity.type) ) continue;
+      if ( !usable(item, activity) ) continue;
+      const cost = costOf(activity);
+      if ( cost > left ) continue;
+      const text = item.system.description?.value ?? "";
+      const linked = linkedItem(actor, text);
+      if ( !linked ) continue;
+      const move = /moves? up to half (?:its|their) speed/i.test(text.replace(/<[^>]+>/g, "")) ? 0.5 : 0;
+      for ( const option of attacks.filter(a => a.itemId === linked.id) ) {
+        out.push({ ...option, key: `L:${activity.id}:${option.key}`,
+          legendary: { itemId: item.id, activityId: activity.id, name: item.name, cost, linked: true, move } });
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * The item a legendary action's text links with dnd5e's item enricher: [[/item .3AymdEL9N4S8M06R]] (an id on the
+ * same actor, after the dot) or [[/item Rend]] (a name or identifier).
+ * @param {Actor5e} actor
+ * @param {string} text   The feature's description (HTML).
+ * @returns {Item5e|null}
+ */
+function linkedItem(actor, text) {
+  const match = text.match(/\[\[\/item\s+([^\]]+?)\]\]/i);
+  if ( !match ) return null;
+  const ref = match[1].trim();
+  if ( ref.startsWith(".") ) return actor.items.get(ref.slice(1)) ?? null;
+  const lower = ref.toLowerCase();
+  return actor.items.find(i => (i.system.identifier === lower) || (i.name.toLowerCase() === lower)) ?? null;
 }
 
 /** Spell identifiers whose damage roll isn't the spell's normal effect (Power Word Kill: only above 100 HP). */
