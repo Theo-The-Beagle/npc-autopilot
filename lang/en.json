@@ -55,6 +55,10 @@
       "ApplyDamage": {
         "Name": "Apply damage on a hit",
         "Hint": "Apply damage to the target automatically (resistances and temp HP handled by dnd5e). Off: the damage card waits for you to apply it."
+      },
+      "AttackDowned": {
+        "Name": "Attack downed characters",
+        "Hint": "Rules as written, a character at 0 HP can still be attacked: each hit is a failed death save (two on a critical hit, and attacks from within 5 ft are critical hits), and damage of at least their HP maximum kills them. On: NPCs may attack downed characters and the module adds the failed death saves (with \"Apply damage on a hit\" on). Off: NPCs ignore anyone at 0 HP."
       }
     },
     "Reason": {
@@ -119,7 +123,10 @@
       "Disengaged": "Used {feature} (Disengage).",
       "DisengagedAction": "Took the Disengage action.",
       "Dashed": "Took the Dash action.",
-      "StoodUp": "Stood up."
+      "StoodUp": "Stood up.",
+      "DeathFailures": "{target}: {count} failed death save(s) added.",
+      "Died": "{target} has died (three failed death saves).",
+      "DeathSaveManual": "{target} was at 0 HP: add the failed death saves (one per hit, two on a critical hit)."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
@@ -131,7 +138,9 @@
       "KeepRange": "it keeps its distance",
       "Disengage": "{feature} lets it walk away without opportunity attacks",
       "Provokes": "it accepts an opportunity attack from {names}",
-      "Flee": "it's badly hurt ({hp}/{max} HP), so it pulls back"
+      "Flee": "it's badly hurt ({hp}/{max} HP), so it pulls back",
+      "Downed": "{target} is down, and each hit is a failed death save",
+      "Kill": "it can kill {target}"
     },
     "Note": {
       "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",
@@ -139,7 +148,9 @@
     },
     "Chat": {
       "Disengage": "{name} takes the Disengage action.",
-      "Dash": "{name} takes the Dash action."
+      "Dash": "{name} takes the Dash action.",
+      "Died": "{name} has died.",
+      "MassiveDamage": "{name} has died: the damage was at least their hit point maximum."
     }
   }
 }

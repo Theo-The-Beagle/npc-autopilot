@@ -6,7 +6,7 @@
  * whether they cast spells or are concentrating), its allies (where they stand) and which grid spaces are occupied
  * (so it doesn't try to end its move on top of someone).
  */
-import { CANNOT_ACT } from "./constants.js";
+import { CANNOT_ACT, MODULE_ID } from "./constants.js";
 import { listAttacks } from "./actions.js";
 import { readSelf } from "./conditions.js";
 
@@ -50,10 +50,14 @@ export function takeSnapshot(tokenDoc, combat) {
   const allies = [];
   const occupied = new Map(); // "i,j" -> {friendly: boolean} for every grid space another creature stands in.
   let enemiesDown = 0;        // Enemies in this fight who are down (so the card can say why there's nothing to do).
+  const attackDowned = game.settings.get(MODULE_ID, "attackDowned");
   for ( const combatant of combat.combatants ) {
     const other = combatant.token;
     if ( !other || (other === tokenDoc) || (other.parent !== tokenDoc.parent) || !other.actor ) continue;
-    if ( isDown(combatant) ) {
+    // Down: out of the fight, unless the "Attack downed characters" setting is on and it's a character still
+    // making death saves (then it stays a target, marked `downed`).
+    const downed = attackDowned && isDowned(combatant);
+    if ( isDown(combatant) && !downed ) {
       if ( areEnemies(tokenDoc, other) ) enemiesDown++;
       continue;
     }
@@ -87,8 +91,12 @@ export function takeSnapshot(tokenDoc, combat) {
       speed: Number(a.system.attributes?.movement?.walk) || 30,
       reach: Math.max(5, ...melee.map(x => x.reach)),
       melee: best ? { toHit: best.toHit, avgDamage: best.avgDamage } : { toHit: 2, avgDamage: 2 }, // Unarmed strike.
-      // Can it act at all? (A stunned PC can't make opportunity attacks or chase.)
-      able: !CANNOT_ACT.some(st => a.statuses.has(st)),
+      // Can it act at all? (A stunned or downed PC can't make opportunity attacks or chase.)
+      able: !downed && !CANNOT_ACT.some(st => a.statuses.has(st)),
+      // At 0 HP and making death saves: unconscious by the rules (even if no status is shown), and each hit
+      // is a failed death save. `failures` is how many it has already.
+      downed,
+      failures: downed ? (Number(a.system.attributes.death?.failure) || 0) : 0,
       concentrating: a.statuses.has("concentrating"),
       charmer: !!conditions.charmedBy?.some(t => t.id === other.id), // Charmed by this one: can't attack it.
       caster: isCaster(a)
@@ -103,7 +111,8 @@ export function takeSnapshot(tokenDoc, combat) {
 /* -------------------------------------------- */
 
 /**
- * Is a combatant out of the fight? (Marked defeated, 0 HP, or dead/unconscious.)
+ * Is a combatant out of the fight? (Marked defeated, 0 HP, or dead. Unconscious above 0 HP, e.g. from Sleep,
+ * is not: it can still be attacked.)
  * @param {Combatant} combatant
  * @returns {boolean}
  */
@@ -112,7 +121,20 @@ export function isDown(combatant) {
   if ( combatant.isDefeated || !actor ) return true;
   const hp = actor.system.attributes?.hp;
   if ( hp && (hp.value <= 0) ) return true;
-  return actor.statuses.has("dead") || actor.statuses.has("unconscious");
+  return actor.statuses.has("dead");
+}
+
+/**
+ * Is this a character at 0 HP who is still making death saves (not dead, not marked defeated)? Only player
+ * characters make death saves; monsters at 0 HP are dead.
+ * @param {Combatant} combatant
+ * @returns {boolean}
+ */
+export function isDowned(combatant) {
+  const actor = combatant.actor;
+  if ( !actor || (actor.type !== "character") || combatant.isDefeated || actor.statuses.has("dead") ) return false;
+  const hp = Number(actor.system.attributes?.hp?.value);
+  return (hp <= 0) && ((Number(actor.system.attributes?.death?.failure) || 0) < 3);
 }
 
 /**

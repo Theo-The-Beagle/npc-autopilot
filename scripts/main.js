@@ -62,6 +62,17 @@ Hooks.once("init", () => {
     default: true
   });
 
+  // Rules as written, a creature at 0 HP can still be attacked: each hit is a failed death save (two on a critical
+  // hit). Many tables would rather monsters leave downed characters alone, so it's off unless the GM turns it on.
+  game.settings.register(MODULE_ID, "attackDowned", {
+    name: "NPCAUTOPILOT.Settings.AttackDowned.Name",
+    hint: "NPCAUTOPILOT.Settings.AttackDowned.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
   game.settings.register(MODULE_ID, "digitalDice", {
     name: "NPCAUTOPILOT.Settings.DigitalDice.Name",
     hint: "NPCAUTOPILOT.Settings.DigitalDice.Hint",

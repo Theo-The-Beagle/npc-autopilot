@@ -115,7 +115,8 @@ export function readSelf(actor, scene) {
  *   estimating odds: 1 advantage, -1 disadvantage, 0 straight roll.
  */
 export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fearInSight=false, enemySeesInvisible=false }={}) {
-  const target = s => enemy.actor.statuses.has(s);
+  // A character at 0 HP is unconscious by the rules even when dnd5e shows no status for it.
+  const target = s => enemy.actor.statuses.has(s) || ((s === "unconscious") && !!enemy.downed);
   const why = [];
   let adv = false;
   let dis = false;

@@ -278,8 +278,12 @@ function bestRoutineAt(snap, ctx, here, enemy) {
           fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
         if ( a.needsAdvantage && (edge.edge !== 1) ) continue; // Its extra damage only counts with advantage.
         const chance = hitChance(a.toHit, enemy.ac, edge.edge);
-        const value = chance * a.avgDamage * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
-        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage };
+        // Against a downed character what counts is failed death saves: one per hit, two on a critical.
+        const crit = edge.autoCrit ? 1 : 0.05 * (edge.edge === 1 ? 2 : 1);
+        const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : a.avgDamage;
+        const value = chance * worth * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
+        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage,
+          failures: enemy.downed ? chance * (1 + (Math.min(crit, chance) / Math.max(chance, 0.01))) : 0 };
       }
       if ( pick ) {
         chosen.push(pick);
@@ -297,6 +301,9 @@ function bestRoutineAt(snap, ctx, here, enemy) {
   return best;
 }
 
+/** What one failed death save on a downed character is worth, in points of damage, when scoring. */
+const DOWNED_FAILURE = 3;
+
 /**
  * Turn (space, target, attacks) into a score.
  */
@@ -305,13 +312,22 @@ function scoreCandidate(snap, ctx, here, enemy, best) {
   const why = [];
   let score = best.value;
 
+  // A downed character: say so, and (Int 6+) value killing it, which no healing can undo.
+  if ( enemy.downed ) {
+    const failures = best.chosen.reduce((s, c) => s + c.failures, 0);
+    why.push({ key: "NPCAUTOPILOT.Why.Downed", data: { target: enemy.name } });
+    if ( (band !== "low") && (enemy.failures + failures >= 3) ) {
+      score += 4;
+      why.push({ key: "NPCAUTOPILOT.Why.Kill", data: { target: enemy.name } });
+    }
+  }
   // Finishing a target off is worth more than the damage alone (one less enemy acting).
-  if ( (band !== "low") && (best.expected >= enemy.hp) ) {
+  else if ( (band !== "low") && (best.expected >= enemy.hp) ) {
     score += 4;
     why.push({ key: "NPCAUTOPILOT.Why.Finish", data: { target: enemy.name } });
   }
   // Weak targets (Int 6+): the lower its HP compared with the other enemies, the better.
-  if ( band !== "low" ) {
+  if ( (band !== "low") && !enemy.downed ) {
     const maxHp = Math.max(...snap.enemies.map(e => e.hp), 1);
     score += profile.weak * 3 * (1 - (enemy.hp / maxHp));
   }
@@ -366,7 +382,7 @@ function planFlee(snap, ctx) {
   const spaces = reachableSpaces(snap, action === "dash" ? self.speed * 2 : self.speed);
   let best = null;
   for ( const space of spaces ) {
-    const nearest = Math.min(...snap.enemies.map(e => distanceBetween(snap, space.point, e) - e.speed - e.reach));
+    const nearest = Math.min(...snap.enemies.filter(e => !e.downed).map(e => distanceBetween(snap, space.point, e) - e.speed - e.reach));
     if ( !best || (nearest > best.nearest) ) best = { space, nearest };
   }
   if ( !best || (best.space.cost === 0) ) return null;
@@ -400,7 +416,8 @@ function movePlan(snap, ctx, approaches, targetId, gmChoice) {
   let enemy = snap.enemies.find(e => e.id === (targetId ?? null)) ?? null;
   let approach = enemy ? approaches.get(enemy.id) : null;
   if ( !enemy ) {
-    for ( const e of snap.enemies ) {
+    const standing = snap.enemies.filter(e => !e.downed);
+    for ( const e of (standing.length ? standing : snap.enemies) ) {
       const a = approaches.get(e.id);
       if ( a && (!approach || (a.totalCost < approach.totalCost)) ) { enemy = e; approach = a; }
     }

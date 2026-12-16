@@ -14,6 +14,7 @@
  */
 import { MODULE_ID, t, wait } from "./constants.js";
 import { buildPlan, distanceBetween } from "./planner.js";
+import { isDowned } from "./snapshot.js";
 
 /* -------------------------------------------- */
 /*  The turn in progress                         */
@@ -318,8 +319,10 @@ async function makeAttack(state, attack, targetDoc, delay) {
 
   const ac = Number(targetDoc.actor?.system.attributes?.ac?.value) || 10;
   entry.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
-  // A hit on a paralyzed or unconscious creature from within 5 ft is a critical hit (both rule sets).
-  const helpless = ["paralyzed", "unconscious"].some(st => targetDoc.actor?.statuses.has(st));
+  // A hit on a paralyzed or unconscious creature from within 5 ft is a critical hit (both rule sets). A character
+  // at 0 HP is unconscious even if dnd5e shows no status.
+  const downed = isDowned(targetDoc.combatant ?? { actor: targetDoc.actor });
+  const helpless = downed || ["paralyzed", "unconscious"].some(st => targetDoc.actor?.statuses.has(st));
   const close = helpless && (distanceBetween({ grid: tokenDoc.parent.grid, self: { tokenDoc } },
     { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: targetDoc }) <= 5);
   entry.critical = !!roll.isCritical || (entry.hit && close);
@@ -348,11 +351,44 @@ async function makeAttack(state, attack, targetDoc, delay) {
   entry.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
+    const actor = targetDoc.actor;
+    const hpBefore = Number(actor.system.attributes.hp.value) || 0;
     const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
-    await targetDoc.actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
+    // Damage it will really take to its HP, after resistances, immunities and temp HP: Actor5e#calculateDamage,
+    // the same sum applyDamage does (worked out first, on a copy, because applyDamage doesn't return it).
+    const calc = actor.calculateDamage?.(damages.map(d => ({ ...d, properties: new Set(d.properties) })), { ...options });
+    const taken = calc ? Math.max(0, calc.amount - Math.min(Number(actor.system.attributes.hp.temp) || 0, calc.amount)) : 0;
+    await actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
     entry.applied = true;
-  }
+    if ( actor.type === "character" ) await deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken });
+  } else if ( downed ) entry.note2 = "NPCAUTOPILOT.Log.DeathSaveManual";
   return entry;
+}
+
+/**
+ * Damage to a character at 0 HP (both rule sets): each hit is a failed death save, a critical hit two, and damage
+ * of at least its HP maximum kills it outright. The same "massive damage" rule applies when a hit drops it to 0 HP
+ * and the damage left over is at least its HP maximum. dnd5e doesn't do either itself, so the module does, the way
+ * dnd5e records failed death saves (system.attributes.death.failure, up to 3). No save is rolled: the player still
+ * rolls their own death saves on their turn.
+ * @param {TokenDocument} targetDoc
+ * @param {object} entry        The attack's log entry (gets `deathFailures` and `died`).
+ * @param {object} info         {downed, hpBefore (HP before the hit), taken (damage that got past temp HP)}
+ */
+async function deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken }) {
+  const actor = targetDoc.actor;
+  const hp = actor.system.attributes.hp;
+  const death = actor.system.attributes.death;
+  if ( !death || !(taken > 0) ) return;
+  let failures = Number(death.failure) || 0;
+  const massive = downed ? (taken >= hp.max) : ((hp.value <= 0) && ((taken - hpBefore) >= hp.max));
+  if ( massive ) failures = 3;
+  else if ( downed ) failures = Math.min(3, failures + (entry.critical ? 2 : 1));
+  else return;
+  entry.deathFailures = failures - (Number(death.failure) || 0);
+  entry.died = failures >= 3;
+  await actor.update({ "system.attributes.death.failure": failures });
+  if ( entry.died ) await announce(targetDoc, massive ? "NPCAUTOPILOT.Chat.MassiveDamage" : "NPCAUTOPILOT.Chat.Died");
 }
 
 /**

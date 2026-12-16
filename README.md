@@ -49,6 +49,7 @@ Players always roll their own saving throws; the module never rolls one for them
 | Log Auto turns in chat | On | GM-only card after each Auto turn |
 | Roll NPC dice digitally | On | If you use manual dice entry, the autopilot's own rolls skip it (your dice setting isn't changed) |
 | Apply damage on a hit | On | Off: the damage card waits for you to apply it |
+| Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
 
 Critical hits use dnd5e's own rules, so the autopilot crits the same way your players do. To change how crits are
 rolled, use **Game Settings → Configure Settings → D&D Fifth Edition → Combat Configuration → Critical Damage**:

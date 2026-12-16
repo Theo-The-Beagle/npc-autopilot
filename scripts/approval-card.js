@@ -228,6 +228,10 @@ function describeResult(result, plan, units) {
       : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
     parts.push(t("NPCAUTOPILOT.Log.Attack", { attack: esc(a.name), target: esc(a.targetName ?? ""), total: a.total, ac: a.ac,
       outcome: (a.critical ? `${t("NPCAUTOPILOT.Log.Crit")} ` : "") + outcome }));
+    // A downed character: failed death saves added (or, with "Apply damage" off, a reminder to add them).
+    if ( a.died ) parts.push(t("NPCAUTOPILOT.Log.Died", { target: esc(a.targetName ?? "") }));
+    else if ( a.deathFailures ) parts.push(t("NPCAUTOPILOT.Log.DeathFailures", { target: esc(a.targetName ?? ""), count: a.deathFailures }));
+    else if ( a.hit && a.note2 ) parts.push(t(a.note2, { target: esc(a.targetName ?? "") }));
   }
   for ( const a of result.attacks ?? [] ) if ( a.note ) parts.push(t(a.note));
   if ( result.note ) parts.push(t(result.note));
