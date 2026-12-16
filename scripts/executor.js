@@ -287,60 +287,105 @@ async function makeAttack(state, attack, targetDoc, delay) {
 
   // ---- Use the activity: posts the normal item card, spends any uses ----------------------------------------
   // dnd5e 6.1.1: Activity#use(usage, dialog, message). subsequentActions: false stops it opening the attack roll on
-  // its own, so we can roll without a dialog next.
-  const usage = await activity.use({ subsequentActions: false }, { configure: false }, {});
+  // its own, so we can roll without a dialog next. For a spell (listSpells):
+  //  - spell.slot: the slot to spend ("spell3" casts it at 3rd level; dnd5e works out the upcast from that);
+  //  - create.measuredTemplate: false: never ask anyone to place a template by hand;
+  //  - 2024 stat blocks cast through their "Spellcasting" cast activity, which spends its uses per day and then
+  //    uses dnd5e's cached copy of the spell (CastActivity#use), so that's the activity we use.
+  const spell = attack.spell ?? null;
+  const usageConfig = { subsequentActions: false };
+  let useActivity = activity;
+  if ( spell ) {
+    usageConfig.create = { measuredTemplate: false };
+    if ( spell.slot ) usageConfig.spell = { slot: spell.slot };
+    if ( spell.castActivityId ) {
+      useActivity = tokenDoc.actor.items.get(spell.castItemId)?.system.activities?.get(spell.castActivityId);
+      if ( !useActivity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
+    }
+  }
+  const usage = await useActivity.use(usageConfig, { configure: false }, {});
   if ( !usage ) return { ...entry, note: "NPCAUTOPILOT.Log.UseFailed" };
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
   await step(state, delay);
 
-  // The rolls link back to the item card through system.origin, exactly as dnd5e does it itself.
+  // The rolls link back to the item card through system.origin, exactly as dnd5e does it itself. An upcast spell's
+  // damage needs its scaling (levels above its own) passed again: dnd5e reads `scaling` from the roll config.
   const linked = { data: { system: { origin: usage.message?.id } } };
-
-  // ---- Roll to hit ----------------------------------------------------------------------------------------------
-  // AttackActivity#rollAttack(config, dialog, message) -> D20Roll[]; configure: false skips the dialog.
-  // attackMode: dnd5e remembers the last mode used per weapon, so we always say which: "thrown" for a thrown
-  // javelin, otherwise the weapon's first non-thrown mode (so a javelin used in melee isn't thrown by mistake).
-  // Disadvantage (long range, or an enemy next to the archer) goes in as a roll option: dnd5e doesn't work
-  // these out itself.
-  const modes = (item.system.attackModes ?? []).map(m => m.value).filter(Boolean);
-  const attackMode = attack.mode === "thrown" ? "thrown" : modes.find(m => !m.startsWith("thrown"));
-  const config = {};
-  if ( attackMode ) config.attackMode = attackMode;
-  // Only `true` values: dnd5e merges these over its own (poisoned...), so a `false` would wipe them out. With both
-  // true the d20 rolls straight, as the rules say.
-  const options = {};
-  if ( attack.advantage ) options.advantage = true;
-  if ( attack.disadvantage ) options.disadvantage = true;
-  if ( attack.advantage || attack.disadvantage ) config.rolls = [{ options }];
-  const attackRolls = await activity.rollAttack(config, { configure: false }, foundry.utils.deepClone(linked));
-  const roll = attackRolls?.[0];
-  if ( !roll ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
-  entry.attacked = true;
+  const scaling = spell?.scaling || undefined;
 
   const ac = Number(targetDoc.actor?.system.attributes?.ac?.value) || 10;
-  entry.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
   // A hit on a paralyzed or unconscious creature from within 5 ft is a critical hit (both rule sets). A character
   // at 0 HP is unconscious even if dnd5e shows no status.
   const downed = isDowned(targetDoc.combatant ?? { actor: targetDoc.actor });
   const helpless = downed || ["paralyzed", "unconscious"].some(st => targetDoc.actor?.statuses.has(st));
   const close = helpless && (distanceBetween({ grid: tokenDoc.parent.grid, self: { tokenDoc } },
     { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: targetDoc }) <= 5);
-  entry.critical = !!roll.isCritical || (entry.hit && close);
-  entry.total = roll.total;
   entry.ac = ac;
+
+  // ---- Roll to hit ----------------------------------------------------------------------------------------------
+  // Spells that just deal damage (Magic Missile) skip this: they always hit, and never crit.
+  let attackMode;
+  if ( attack.autoHit ) {
+    entry.attacked = true;
+    entry.hit = true;
+    entry.autoHit = true;
+  } else {
+    // AttackActivity#rollAttack(config, dialog, message) -> D20Roll[]; configure: false skips the dialog.
+    // attackMode: dnd5e remembers the last mode used per weapon, so we always say which: "thrown" for a thrown
+    // javelin, otherwise the weapon's first non-thrown mode (so a javelin used in melee isn't thrown by mistake).
+    // Disadvantage (long range, or an enemy next to the archer) goes in as a roll option: dnd5e doesn't work
+    // these out itself.
+    const modes = (item.system.attackModes ?? []).map(m => m.value).filter(Boolean);
+    attackMode = attack.mode === "thrown" ? "thrown" : modes.find(m => !m.startsWith("thrown"));
+    const config = {};
+    if ( attackMode ) config.attackMode = attackMode;
+    if ( scaling ) config.scaling = scaling;
+    // Only `true` values: dnd5e merges these over its own (poisoned...), so a `false` would wipe them out. With
+    // both true the d20 rolls straight, as the rules say.
+    const options = {};
+    if ( attack.advantage ) options.advantage = true;
+    if ( attack.disadvantage ) options.disadvantage = true;
+    if ( attack.advantage || attack.disadvantage ) config.rolls = [{ options }];
+    const attackRolls = await activity.rollAttack(config, { configure: false }, foundry.utils.deepClone(linked));
+    const roll = attackRolls?.[0];
+    if ( !roll ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+    entry.attacked = true;
+    entry.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
+    entry.critical = !!roll.isCritical || (entry.hit && close);
+    entry.total = roll.total;
+  }
   if ( !entry.hit ) return entry;
   if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
   await step(state, delay);
 
-  // ---- Roll damage ----------------------------------------------------------------------------------------------
-  // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
-  // settings (Combat Configuration -> Critical Damage).
-  const damageRolls = await activity.rollDamage({ isCritical: entry.critical, attackMode }, { configure: false },
-    foundry.utils.deepClone(linked));
-  if ( !damageRolls?.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+  // ---- Roll and apply damage (once per dart for Magic Missile) ----------------------------------------------------
+  const darts = Math.max(1, attack.darts ?? 1);
+  for ( let d = 0; d < darts; d++ ) {
+    if ( d > 0 ) {
+      if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
+      await step(state, Math.round(delay / 2));
+    }
+    const done = await rollAndApplyDamage(state, activity, targetDoc, entry, { attackMode, scaling, linked, downed });
+    if ( !done ) return entry.damage ? entry : { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+  }
+  entry.darts = darts > 1 ? darts : undefined;
+  return entry;
+}
+
+/**
+ * Roll the activity's damage once and (if the setting is on) apply it to the target, adding to the log entry.
+ * Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
+ * settings (Combat Configuration -> Critical Damage).
+ * @returns {Promise<boolean>} false if the roll didn't happen.
+ */
+async function rollAndApplyDamage(state, activity, targetDoc, entry, { attackMode, scaling, linked, downed }) {
+  const config = { isCritical: entry.critical };
+  if ( attackMode ) config.attackMode = attackMode;
+  if ( scaling ) config.scaling = scaling;
+  const damageRolls = await activity.rollDamage(config, { configure: false }, foundry.utils.deepClone(linked));
+  if ( !damageRolls?.length ) return false;
   const damageMessage = damageRolls[0].parent ?? null; // dnd5e sets roll.parent to the chat message it posts.
 
-  // ---- Apply damage ---------------------------------------------------------------------------------------------
   // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
   // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
   const damages = dnd5e.dice.aggregateDamageRolls(damageRolls, { respectProperties: true }).map(r => ({
@@ -348,11 +393,12 @@ async function makeAttack(state, attack, targetDoc, delay) {
     type: r.options.type,
     properties: new Set(r.options.properties ?? [])
   }));
-  entry.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
+  entry.damage = (entry.damage ?? 0) + damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
     const actor = targetDoc.actor;
     const hpBefore = Number(actor.system.attributes.hp.value) || 0;
+    const wasDowned = downed || isDowned(targetDoc.combatant ?? { actor });
     const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
     // Damage it will really take to its HP, after resistances, immunities and temp HP: Actor5e#calculateDamage,
     // the same sum applyDamage does (worked out first, on a copy, because applyDamage doesn't return it).
@@ -360,9 +406,15 @@ async function makeAttack(state, attack, targetDoc, delay) {
     const taken = calc ? Math.max(0, calc.amount - Math.min(Number(actor.system.attributes.hp.temp) || 0, calc.amount)) : 0;
     await actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
     entry.applied = true;
-    if ( actor.type === "character" ) await deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken });
+    if ( actor.type === "character" ) {
+      // Several darts: each is its own hit, so add up the failed death saves they cause.
+      const before = entry.deathFailures ?? 0;
+      entry.deathFailures = undefined;
+      if ( !entry.died ) await deathSaveFailures(targetDoc, entry, { downed: wasDowned, hpBefore, taken });
+      entry.deathFailures = (before + (entry.deathFailures ?? 0)) || undefined;
+    }
   } else if ( downed ) entry.note2 = "NPCAUTOPILOT.Log.DeathSaveManual";
-  return entry;
+  return true;
 }
 
 /**

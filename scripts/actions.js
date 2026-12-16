@@ -2,6 +2,8 @@
  * Actions: what an NPC can do with its action this turn, read from its dnd5e 6 items.
  *
  *  - listAttacks(actor)        every attack activity it can use as its action (melee, ranged, thrown)
+ *  - listSpells(actor)         every spell it can cast right now that attacks or deals damage to one creature, once
+ *                              per slot level it could use (upcasting), in the same shape as an attack
  *  - parseMultiattack(actor)   its Multiattack feature turned into "slots" (which attacks, how many)
  *  - findBonusDisengage(actor) a bonus action that lets it Disengage (Nimble Escape, Cunning Action)
  *  - attackAt(...)             can a given attack hit a given enemy from a given square, and how well?
@@ -49,6 +51,7 @@
 export function listAttacks(actor) {
   const attacks = [];
   for ( const item of actor.items ) {
+    if ( item.type === "spell" ) continue; // Spells (Fire Bolt...) come from listSpells, which checks slots and uses.
     for ( const activity of item.system.activities ?? [] ) {
       if ( activity.type !== "attack" ) continue;
       if ( !["action", ""].includes(activity.activation?.type ?? "") ) continue;
@@ -103,6 +106,147 @@ export function attackMode(attack, distance, { lineOfSight=true, enemyAdjacent=f
     mode: attack.type === "ranged" ? "ranged" : "thrown",
     disadvantage: (distance > attack.range) || enemyAdjacent
   };
+}
+
+/* -------------------------------------------- */
+/*  Spells                                       */
+/* -------------------------------------------- */
+
+/**
+ * What a spell option adds to an AttackOption.
+ * @typedef {object} SpellCast
+ * @property {number} level          The level it's cast at (0 for a cantrip).
+ * @property {number} baseLevel      The spell's own level.
+ * @property {string|null} slot      The spell slot to spend ("spell3", "pact"), or null (cantrip, daily use, at will).
+ * @property {number} scaling        Levels above its own (upcasting), for dnd5e's damage scaling.
+ * @property {string|null} castItemId, castActivityId   2024 stat blocks: the "Spellcasting" cast activity to use.
+ * @property {boolean} concentration
+ * @property {number} cost           Roughly what spending this slot or daily use is "worth", in damage, so a caster
+ *                                   doesn't burn its best slot on a small hit (0 for cantrips and at-will spells).
+ */
+
+/** What a spell slot or daily use of that level costs when scoring (level 1: 1.2, 2: 4.8, 3: 10.8...). */
+export function slotCost(level) {
+  return level > 0 ? 1.2 * level * level : 0;
+}
+
+/**
+ * Every spell the creature can cast right now that makes an attack roll (Fire Bolt) or simply deals damage
+ * (Magic Missile) to one creature, as an action. Each comes back in the same shape as listAttacks' entries, so the
+ * planner scores it the same way, plus `spell` (SpellCast) and, for damage spells, `autoHit`.
+ *
+ * Where the spells come from (dnd5e 6.1.1):
+ *  - 2014 stat blocks and characters: spell items with a slot (system.method "spell" or "pact"), cantrips, or
+ *    innate/at-will spells with their own uses (item.system.uses).
+ *  - 2024 stat blocks: a "Spellcasting" feature whose "cast" activities each link a spell (activity.spell.uuid,
+ *    cast at activity.spell.level) with their own uses per day. dnd5e keeps a hidden copy of each linked spell on the
+ *    actor (flag dnd5e.cachedFor = the cast activity), which is what we read; casting goes through the cast activity.
+ * Saves and areas come in the next steps (save spells, then templates).
+ * @param {Actor5e} actor
+ * @returns {AttackOption[]}
+ */
+export function listSpells(actor) {
+  const out = [];
+  const slots = actor.system.spells ?? {};
+  // 2024: cast activity for each cached spell copy.
+  const casts = new Map(); // cached spell item id -> cast activity
+  for ( const item of actor.items ) {
+    for ( const act of item.system.activities ?? [] ) {
+      if ( act.type !== "cast" ) continue;
+      const cached = act.cachedSpell;
+      if ( cached ) casts.set(cached.id, act);
+    }
+  }
+
+  for ( const item of actor.items ) {
+    if ( item.type !== "spell" ) continue;
+    const cast = casts.get(item.id) ?? null;
+    if ( !cast && item.getFlag("dnd5e", "cachedFor") ) continue; // A cached copy whose cast activity is gone.
+    const baseLevel = Number(item.system.level) || 0;
+    const method = item.system.method ?? "spell";
+
+    // Which levels can it cast this at, and what does each spend?
+    const levels = []; // {level, slot}
+    if ( cast ) {
+      if ( cast.canUse === false ) continue;
+      if ( cast.uses?.max && !(cast.uses.value > 0) ) continue;
+      levels.push({ level: Number(cast.spell?.level) || baseLevel, slot: null, daily: !!cast.uses?.max });
+    } else if ( baseLevel === 0 ) levels.push({ level: 0, slot: null });
+    else if ( ["innate", "atwill"].includes(method) ) {
+      if ( item.system.uses?.max && !(item.system.uses.value > 0) ) continue;
+      levels.push({ level: baseLevel, slot: null, daily: !!item.system.uses?.max });
+    } else {
+      // Spell slots: every slot level at or above the spell's with one left, and pact slots.
+      for ( let l = baseLevel; l <= 9; l++ ) {
+        if ( (method !== "pact") && (slots[`spell${l}`]?.value > 0) && (slots[`spell${l}`]?.max > 0) ) {
+          levels.push({ level: l, slot: `spell${l}` });
+        }
+      }
+      const pact = slots.pact;
+      if ( (pact?.value > 0) && (pact.level >= baseLevel) ) levels.push({ level: pact.level, slot: "pact" });
+    }
+    if ( !levels.length ) continue;
+
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( !["attack", "damage"].includes(activity.type) ) continue;
+      if ( (activity.activation?.type ?? "action") !== "action" ) continue;
+      if ( !activity.damage?.parts?.length ) continue;
+      // One creature only for now (area spells come with templates).
+      if ( activity.target?.template?.type ) continue;
+      const units = activity.range?.units;
+      const touch = ["touch", "self"].includes(units);
+      const range = touch ? null : (Number(activity.range?.value) || null);
+      const type = activity.type === "attack"
+        ? (activity.attack?.type?.value === "melee" ? "melee" : "ranged")
+        : (touch ? "melee" : "ranged");
+      if ( (type === "ranged") && !range ) continue;
+
+      for ( const { level, slot, daily } of levels ) {
+        // Upcasting only through slots; a cached 2024 copy already has its fixed level built in.
+        // A spell that doesn't get stronger with a higher slot is only offered at its lowest one.
+        if ( slot && (level > baseLevel) && !activity.canScale ) continue;
+        const scaling = slot ? Math.max(0, level - baseLevel) : 0;
+        let avg = activity.damage.parts.reduce((sum, part) => {
+          const formula = scaling ? part.scaledFormula?.(scaling) : null;
+          return sum + averageOf(formula ?? part.formula);
+        }, 0);
+        if ( !avg ) avg = (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0);
+        // Magic Missile: dnd5e rolls one dart (1d4 + 1); the spell fires three, plus one per level above 1st.
+        const darts = (item.system.identifier === "magic-missile") ? 3 + (level - baseLevel) : 1;
+        out.push({
+          key: `${item.id}.${activity.id}@${slot ?? level}`,
+          itemId: item.id,
+          activityId: activity.id,
+          name: (level > baseLevel) && slot ? `${item.name} (${ordinal(level)} level)` : item.name,
+          type,
+          reach: type === "melee" ? 5 : 0,
+          range,
+          long: range,
+          thrown: false,
+          toHit: activity.type === "attack" ? Math.round(averageOf(activity.labels?.toHit)) : null,
+          autoHit: activity.type === "damage",
+          darts,
+          quantity: 1,
+          needsAdvantage: false,
+          avgDamage: avg * darts,
+          spell: {
+            level, baseLevel, slot, scaling,
+            castItemId: cast?.item.id ?? null, castActivityId: cast?.id ?? null,
+            concentration: !!item.system.properties?.has("concentration"),
+            cost: (slot || daily) ? slotCost(level) : 0
+          }
+        });
+      }
+    }
+  }
+  return out;
+}
+
+/** "1st", "2nd", "3rd", "4th"... */
+function ordinal(n) {
+  const rules = new Intl.PluralRules(game.i18n.lang, { type: "ordinal" });
+  const suffix = { one: "st", two: "nd", few: "rd", other: "th" }[rules.select(n)] ?? "th";
+  return `${n}${suffix}`;
 }
 
 /**

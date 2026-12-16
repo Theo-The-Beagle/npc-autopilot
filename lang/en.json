@@ -97,7 +97,11 @@
       "Int": "Int {int}",
       "Next": "Next option",
       "StandUp": "Stand up,",
-      "Advantage": "advantage"
+      "Advantage": "advantage",
+      "ExpectAutoHit": "Expect about {damage} damage (always hits, {darts} dart(s)).",
+      "UsesSlot": "Uses a level {level} spell slot.",
+      "UsesPact": "Uses a pact magic slot.",
+      "UsesDaily": "Uses one of its daily casts."
     },
     "Status": {
       "running": "Playing…",
@@ -126,7 +130,9 @@
       "StoodUp": "Stood up.",
       "DeathFailures": "{target}: {count} failed death save(s) added.",
       "Died": "{target} has died.",
-      "DeathSaveManual": "{target} was at 0 HP: add the failed death saves (one per hit, two on a critical hit)."
+      "DeathSaveManual": "{target} was at 0 HP: add the failed death saves (one per hit, two on a critical hit).",
+      "AutoHit": "{attack} → {target}{darts}: {outcome}.",
+      "Darts": " ({count} darts)"
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",

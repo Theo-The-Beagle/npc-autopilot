@@ -143,8 +143,15 @@ export function renderCard({ plan, status, mode, result }) {
     const odds = plan.attacks.map(a => `${a.chance}%${a.edge === 1 ? ` (${t("NPCAUTOPILOT.Card.Advantage")})`
       : (a.edge === -1 ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : "")}`);
     const first = plan.attacks[0];
-    expect = t("NPCAUTOPILOT.Card.Expect", { damage: plan.expected,
-      toHit: first.toHit >= 0 ? `+${first.toHit}` : first.toHit, ac: plan.targetAC, odds: odds.join(", ") });
+    // Magic Missile and the like always hit: no odds to show, just the damage (and how many darts).
+    expect = first.autoHit
+      ? t("NPCAUTOPILOT.Card.ExpectAutoHit", { damage: plan.expected, darts: first.darts ?? 1 })
+      : t("NPCAUTOPILOT.Card.Expect", { damage: plan.expected,
+        toHit: first.toHit >= 0 ? `+${first.toHit}` : first.toHit, ac: plan.targetAC, odds: odds.join(", ") });
+    // Spending a slot or a daily use: say which, so the GM sees what it costs.
+    const spent = plan.attacks.map(a => a.spell).find(sp => sp && (sp.slot || sp.cost));
+    if ( spent ) expect += " " + (spent.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
+      : spent.slot ? t("NPCAUTOPILOT.Card.UsesSlot", { level: spent.level }) : t("NPCAUTOPILOT.Card.UsesDaily"));
   }
   const notes = (plan.notes ?? []).map(n => `<p class="npca-note">${t(n)}</p>`).join("");
 
@@ -226,8 +233,13 @@ function describeResult(result, plan, units) {
     if ( !a.attacked ) continue;
     const outcome = !a.hit ? t("NPCAUTOPILOT.Log.Miss")
       : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
-    parts.push(t("NPCAUTOPILOT.Log.Attack", { attack: esc(a.name), target: esc(a.targetName ?? ""), total: a.total, ac: a.ac,
-      outcome: (a.critical ? `${t("NPCAUTOPILOT.Log.Crit")} ` : "") + outcome }));
+    if ( a.autoHit ) {
+      parts.push(t("NPCAUTOPILOT.Log.AutoHit", { attack: esc(a.name), target: esc(a.targetName ?? ""), outcome,
+        darts: a.darts ? t("NPCAUTOPILOT.Log.Darts", { count: a.darts }) : "" }));
+    } else {
+      parts.push(t("NPCAUTOPILOT.Log.Attack", { attack: esc(a.name), target: esc(a.targetName ?? ""), total: a.total, ac: a.ac,
+        outcome: (a.critical ? `${t("NPCAUTOPILOT.Log.Crit")} ` : "") + outcome }));
+    }
     // A downed character: failed death saves added (or, with "Apply damage" off, a reminder to add them).
     if ( a.died ) parts.push(t("NPCAUTOPILOT.Log.Died", { target: esc(a.targetName ?? "") }));
     else if ( a.deathFailures ) parts.push(t("NPCAUTOPILOT.Log.DeathFailures", { target: esc(a.targetName ?? ""), count: a.deathFailures }));

@@ -30,7 +30,7 @@ import { TACTICS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, parseMultiattack, findBonusDisengage, attackMode, hitChance } from "./actions.js";
+import { listAttacks, listSpells, parseMultiattack, findBonusDisengage, attackMode, hitChance } from "./actions.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
 
 /**
@@ -106,7 +106,8 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   if ( cond.charmedBy === null ) return { ...plan, reason: "NPCAUTOPILOT.Reason.CharmedUnknown" };
   if ( cond.frightenedBy === null ) plan.notes.push("NPCAUTOPILOT.Note.FrightenedUnknown");
 
-  const attacks = listAttacks(actor);
+  // Weapons and natural attacks, then spells it can cast right now (one entry per slot level it could use).
+  const attacks = [...listAttacks(actor), ...listSpells(actor)];
   if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
   if ( !snap.enemies.length ) {
     return { ...plan, reason: snap.enemiesDown ? "NPCAUTOPILOT.Reason.AllDown" : "NPCAUTOPILOT.Reason.NoEnemies" };
@@ -277,7 +278,14 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         const edge = attackEdge(snap.self.conditions, enemy, distance, { rangedDisadvantage: mode.disadvantage,
           fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
         if ( a.needsAdvantage && (edge.edge !== 1) ) continue; // Its extra damage only counts with advantage.
-        const chance = hitChance(a.toHit, enemy.ac, edge.edge);
+        // Spells that just deal damage (Magic Missile) always hit, so advantage and disadvantage don't matter.
+        if ( a.autoHit ) {
+          mode.disadvantage = false;
+          edge.edge = 0;
+          edge.ours = { advantage: false, disadvantage: false };
+          edge.autoCrit = false;
+        }
+        const chance = a.autoHit ? 1 : hitChance(a.toHit, enemy.ac, edge.edge);
         // Against a downed character what counts is failed death saves: one per hit, two on a critical.
         const crit = edge.autoCrit ? 1 : 0.05 * (edge.edge === 1 ? 2 : 1);
         const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : a.avgDamage;
@@ -292,9 +300,15 @@ function bestRoutineAt(snap, ctx, here, enemy) {
       }
     }
     if ( !chosen.length ) continue;
-    const value = chosen.reduce((s, c) => s + c.value, 0);
-    if ( !best || (value > best.value) ) {
-      best = { way, chosen, expected, value,
+    // Spending a spell slot or a daily use costs something, so a caster saves its big slots for when they count
+    // (a bigger slot wins only when the extra damage is worth it, e.g. to finish someone off).
+    const value = chosen.reduce((s, c) => s + c.value - (c.attack.spell?.cost ?? 0), 0);
+    // Compare with the bonus for finishing the target included (scoreCandidate adds it), so the way that can drop
+    // it this turn wins over one that does a bit more damage on paper but leaves it standing.
+    const finishes = (ctx.band !== "low") && !enemy.downed && (expected >= enemy.hp);
+    const rank = value + (finishes ? 4 : 0);
+    if ( !best || (rank > best.rank) ) {
+      best = { way, chosen, expected, value, rank,
         label: way.multiattack ? `ma:${way.slots.length}:${chosen.map(c => c.attack.key).join(",")}` : chosen[0].attack.key };
     }
   }
@@ -310,7 +324,7 @@ const DOWNED_FAILURE = 3;
 function scoreCandidate(snap, ctx, here, enemy, best) {
   const { profile, band } = ctx;
   const why = [];
-  let score = best.value;
+  let score = best.value; // Already less the cost of any spell slot or daily use spent (bestRoutineAt).
 
   // A downed character: say so, and (Int 6+) value killing it, which no healing can undo.
   if ( enemy.downed ) {
@@ -487,7 +501,8 @@ function finish(plan, choice, snap, ctx) {
       mode: c.mode.mode,
       // Only what dnd5e won't add itself goes into the roll (conditions.js); `edge` is the net result shown.
       advantage: c.edge.ours.advantage, disadvantage: c.edge.ours.disadvantage, edge: c.edge.edge,
-      toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10
+      toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10,
+      autoHit: !!c.attack.autoHit, darts: c.attack.darts ?? 1, spell: c.attack.spell ?? null
     })),
     expected: Math.round(best.expected * 10) / 10,
     totalCost: plan.moveCost
