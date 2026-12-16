@@ -134,6 +134,73 @@ export function findApproaches(snap, reach) {
 }
 
 /* -------------------------------------------- */
+/*  Every space it could move to                 */
+/* -------------------------------------------- */
+
+/**
+ * @typedef Space
+ * @property {{x:number,y:number}} point   Top-left corner of the NPC if it ends its move here.
+ * @property {number} cost                 Rough cost to get here (the search's estimate; Foundry measures the real one).
+ * @property {() => Approach} route        Works out the actual route with Foundry (only called for the chosen space).
+ */
+
+/**
+ * Every space the NPC could end its move in this turn, including where it stands now (always first).
+ * Used for ranged attacks and keeping distance, where the best spot isn't simply "next to the target".
+ * Same search as findApproaches (walls, enemies block, allies can be passed through), stopped at maxCost.
+ * @param {object} snap
+ * @param {number} [maxCost]   How far it may move: its speed, or double for a Dash.
+ * @returns {Space[]}
+ */
+export function reachableSpaces(snap, maxCost=snap.self.speed) {
+  const { self, grid } = snap;
+  const doc = self.tokenDoc;
+  const here = { x: doc.x, y: doc.y };
+  const stay = { waypoints: [], moveCost: 0, totalCost: 0, arrives: true, end: here };
+  const spaces = [{ point: here, cost: 0, route: () => stay }];
+  if ( grid.isGridless || (maxCost <= 0) ) return spaces; // Gridless: Stage 2 only attacks from where it stands.
+
+  const key = o => `${o.i},${o.j}`;
+  const start = grid.getOffset(here);
+  const freeToStop = o => cellsAt(doc, grid, o).every(c => !snap.occupied.has(key(c)));
+  const passable = o => cellsAt(doc, grid, o).every(c => snap.occupied.get(key(c))?.friendly !== false);
+
+  const queue = new MinQueue();
+  queue.push({ o: start, g: 0 });
+  const came = new Map([[key(start), null]]);
+  const best = new Map([[key(start), 0]]);
+  let explored = 0;
+  while ( queue.size && (explored < MAX_NODES) ) {
+    const node = queue.pop();
+    const k = key(node.o);
+    if ( node.g > best.get(k) ) continue;
+    explored++;
+    if ( (node.g > 0) && freeToStop(node.o) ) {
+      const o = node.o;
+      spaces.push({
+        point: grid.getTopLeftPoint(o),
+        cost: node.g,
+        route: () => {
+          const route = [];
+          for ( let p = o; p; p = came.get(key(p)) ) route.unshift(p);
+          return finishWithFoundry(snap, route.map(p => grid.getTopLeftPoint(p)), node.g, () => true, maxCost);
+        }
+      });
+    }
+    for ( const next of grid.getAdjacentOffsets(node.o) ) {
+      if ( !passable(next) ) continue;
+      const g = node.g + stepCost(grid, node.o, next);
+      if ( (g > maxCost) || (g >= (best.get(key(next)) ?? Infinity)) ) continue;
+      if ( blockedByWall(self.token, doc, grid, node.o, next) ) continue;
+      best.set(key(next), g);
+      came.set(key(next), node.o);
+      queue.push({ o: next, g });
+    }
+  }
+  return spaces;
+}
+
+/* -------------------------------------------- */
 /*  Foundry's final say                          */
 /* -------------------------------------------- */
 
@@ -143,9 +210,10 @@ export function findApproaches(snap, reach) {
  * @param {{x:number,y:number}[]} points   Top-left points, starting with the NPC's current position.
  * @param {number} totalCost                Cost of the full route to the target.
  * @param {(p: {x:number,y:number}) => boolean} inReach   "Could it attack the target with its corner at p?"
+ * @param {number} [maxCost]                How far it may move (its speed; twice that when it Dashes).
  * @returns {Approach}
  */
-function finishWithFoundry(snap, points, totalCost, inReach) {
+function finishWithFoundry(snap, points, totalCost, inReach, maxCost=snap.self.speed) {
   const { self } = snap;
   const doc = self.tokenDoc;
   const here = { x: doc.x, y: doc.y };
@@ -160,13 +228,13 @@ function finishWithFoundry(snap, points, totalCost, inReach) {
       === (points[n].y - prev.y) * (next.x - points[n].x)) ) continue;
     simplified.push(points[n]);
   }
-  if ( (simplified.length < 2) || (self.speed <= 0) ) return stay;
+  if ( (simplified.length < 2) || (maxCost <= 0) ) return stay;
   simplified[0] = here; // Start exactly where the token stands, even if it isn't perfectly snapped to the grid.
 
   // Foundry 14: Token#findMovementPath(waypoints, {constrainOptions}) returns a job whose `result` is the path.
   // The first waypoint is the current position. maxCost stops it at the NPC's speed, counting difficult terrain.
   const job = self.token.findMovementPath(simplified.map((p, n) => ({ ...p, explicit: n > 0 })), {
-    constrainOptions: { maxCost: self.speed }
+    constrainOptions: { maxCost }
   });
   const path = job.result ?? [];
   if ( path.length < 2 ) return stay;

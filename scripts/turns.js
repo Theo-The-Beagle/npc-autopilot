@@ -148,7 +148,7 @@ async function runAndLog(state, plan, mode, cardId) {
 /**
  * Called when a GM presses a button on an approval card.
  * @param {ChatMessage} message
- * @param {"play"|"target"|"handback"|"skip"} action
+ * @param {"play"|"next"|"target"|"handback"|"skip"} action
  * @param {string} [targetId]   For "target": the enemy the GM picked.
  */
 export async function onCardAction(message, action, targetId) {
@@ -185,9 +185,17 @@ export async function onCardAction(message, action, targetId) {
   try {
     switch ( action ) {
       case "play": {
-        // Plan again against the same target, from the board as it is now.
-        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.targetId, gmChoice: plan.gmChoice });
+        // Plan again from the board as it is now, picking the same choice the card shows if it's still possible.
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.gmChoice ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank });
         await runAndLog(state, fresh, card.mode, message.id);
+        break;
+      }
+      case "next": {
+        // Show the next-best plan on the same card ("Next option"); wraps round to the best again.
+        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.gmChoice ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, ...(plan.choice === "flee" ? { rank: 0, skipFlee: true } : { rank: (plan.rank ?? 0) + 1 }) });
+        await updateCard(message.id, { plan: fresh, status: STATUS.PENDING });
         break;
       }
       case "target": {

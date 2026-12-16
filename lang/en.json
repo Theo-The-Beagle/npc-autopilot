@@ -4,7 +4,6 @@
     "WrongSystem": "NPC Autopilot only works with the D&D Fifth Edition system.",
     "Error": "NPC Autopilot couldn't play {name}'s turn; it's yours. See the console (F12) for details.",
     "TakenOver": "NPC Autopilot: you've taken over {name}'s turn.",
-
     "Mode": {
       "off": "Off",
       "confirm": "Confirm",
@@ -18,7 +17,6 @@
       "guardian": "Guardian",
       "coward": "Coward"
     },
-
     "Dialog": {
       "Mode": "Mode",
       "ModeHint": "Off: you play it. Confirm: you approve each turn on a card only you can see. Auto: it plays straight away and logs what it did.",
@@ -27,7 +25,6 @@
       "AppliesToMany": "Applies to all {count} selected NPC tokens.",
       "Save": "Save"
     },
-
     "Toggle": {
       "Title": "NPC Autopilot (Ctrl+Alt+N)",
       "On": "NPC Autopilot is ON for {scene}.",
@@ -37,7 +34,6 @@
       "Name": "Toggle NPC Autopilot",
       "Hint": "Turns the autopilot on or off for the scene on screen. Turning it off mid-turn stops at once."
     },
-
     "Settings": {
       "DefaultMode": {
         "Name": "Default mode for hostile tokens",
@@ -60,32 +56,39 @@
         "Hint": "Apply damage to the target automatically (resistances and temp HP handled by dnd5e). Off: the damage card waits for you to apply it."
       }
     },
-
     "Reason": {
       "Nearest": "Why: {target} is the nearest enemy it can reach ({distance} {units} by path).",
       "GMChoice": "Why: your choice of target ({distance} {units} by path).",
       "OutOfReach": "Why: no enemy is in reach this turn; {target} is the nearest ({distance} {units} by path).",
-    "GMChoiceOutOfReach": "Why: your choice of target; out of reach this turn ({distance} {units} by path).",
+      "GMChoiceOutOfReach": "Why: your choice of target; out of reach this turn ({distance} {units} by path).",
       "NoEnemies": "It can't see any enemies.",
       "NoRoute": "It can't find a way to any enemy it can see.",
-      "NoMelee": "It has no melee attack it can use, so this turn is yours (ranged and spells come in later stages).",
-      "NotViewed": "Its scene isn't the one on your screen, so it can't plan. View its scene and press Play it, or play it yourself."
+      "NotViewed": "Its scene isn't the one on your screen, so it can't plan. View its scene and press Play it, or play it yourself.",
+      "NoAttacks": "It has no attack it can use as its action, so this turn is yours (spells come in Stage 3).",
+      "FellShort": "It can't hit anyone from where it stands."
     },
-
     "Card": {
-      "MoveAttack": "Move {distance} {units} to <strong>{target}</strong>, then <strong>{attack}</strong>.",
-      "Attack": "Attack <strong>{target}</strong> with <strong>{attack}</strong>.",
+      "MoveAttack": "Move {distance} {units}, then {attack} at <strong>{target}</strong>.",
+      "Attack": "{attack} at <strong>{target}</strong>.",
       "MoveOnly": "Move {distance} {units} towards <strong>{target}</strong> (can't reach this turn).",
       "Nothing": "Nothing to do.",
-      "Expect": "{toHit} to hit vs AC {ac} ({chance}%), about {damage} damage on a hit.",
+      "Expect": "Expect about {damage} damage ({toHit} to hit vs AC {ac}: {odds}).",
       "Play": "Play it",
       "ChangeTarget": "Change target",
       "HandBack": "I'll play this turn",
       "Skip": "Skip turn",
       "TooFar": "too far this turn",
-      "ActiveGMOnly": "Only the active GM can run NPC Autopilot cards."
+      "ActiveGMOnly": "Only the active GM can run NPC Autopilot cards.",
+      "DisengageFirst": "<strong>{feature}</strong> to Disengage,",
+      "Flee": "<strong>{action}</strong> and pull back {distance} {units}.",
+      "DashAction": "Dash",
+      "DisengageAction": "Disengage",
+      "Why": "Why: {reasons}.",
+      "Disadvantage": "disadvantage",
+      "Thrown": "{name} (thrown)",
+      "Int": "Int {int}",
+      "Next": "Next option"
     },
-
     "Status": {
       "running": "Playing…",
       "done": "Done.",
@@ -96,10 +99,9 @@
       "stale": "This turn is over.",
       "nothing": "Nothing to do; turn ended."
     },
-
     "Log": {
       "Moved": "Moved {distance} {units}.",
-      "Attack": "{attack}: {total} vs AC {ac}, {outcome}.",
+      "Attack": "{attack} → {target}: {total} vs AC {ac}, {outcome}.",
       "Hit": "hit for {damage} damage (not applied)",
       "HitApplied": "hit for {damage} damage (applied)",
       "Miss": "miss",
@@ -107,7 +109,29 @@
       "FellShort": "Couldn't get within reach after moving (terrain or a creature in the way).",
       "Missing": "The attack or the target had gone.",
       "UseFailed": "The attack couldn't be used (no uses left?).",
-      "RollFailed": "The roll was cancelled."
+      "RollFailed": "The roll was cancelled.",
+      "Disengaged": "Used {feature} (Disengage).",
+      "DisengagedAction": "Took the Disengage action.",
+      "Dashed": "Took the Dash action."
+    },
+    "Why": {
+      "Nearest": "{target} is the nearest enemy",
+      "GMChoice": "your choice of target",
+      "BestDamage": "best damage it can do this turn, against {target}",
+      "Finish": "it can likely finish {target}",
+      "Concentrating": "{target} is concentrating on a spell",
+      "Caster": "{target} casts spells",
+      "KeepRange": "it keeps its distance",
+      "Disengage": "{feature} lets it walk away without opportunity attacks",
+      "Provokes": "it accepts an opportunity attack from {names}",
+      "Flee": "it's badly hurt ({hp}/{max} HP), so it pulls back"
+    },
+    "Note": {
+      "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong."
+    },
+    "Chat": {
+      "Disengage": "{name} takes the Disengage action.",
+      "Dash": "{name} takes the Dash action."
     }
   }
 }

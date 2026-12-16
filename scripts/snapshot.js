@@ -2,10 +2,12 @@
  * The battlefield snapshot: everything the planner needs to know about the NPC and the creatures around it,
  * read once at the start of its turn.
  *
- * Stage 1 reads: the NPC (speed, position), the enemies it can see (AC, HP, where they stand) and which grid
- * spaces are occupied (so it doesn't try to end its move on top of someone).
+ * It reads: the NPC (speed, AC, HP, position), the enemies it can see (AC, HP, speed, reach, how hard they hit,
+ * whether they cast spells or are concentrating), its allies (where they stand) and which grid spaces are occupied
+ * (so it doesn't try to end its move on top of someone).
  */
 import { CANNOT_ACT } from "./constants.js";
+import { listAttacks } from "./actions.js";
 
 /** Statuses that stop a creature moving at all. */
 const NO_MOVEMENT = ["grappled", "restrained", ...CANNOT_ACT];
@@ -28,10 +30,15 @@ export function takeSnapshot(tokenDoc, combat) {
   let speed = Number(actor.system.attributes?.movement?.walk) || 0;
   if ( NO_MOVEMENT.some(s => actor.statuses.has(s)) ) speed = 0;
 
-  const self = { tokenDoc, token, actor, speed, name: tokenDoc.name };
+  const hp = actor.system.attributes?.hp ?? {};
+  const self = { tokenDoc, token, actor, speed, name: tokenDoc.name,
+    ac: Number(actor.system.attributes?.ac?.value) || 10,
+    hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0,
+    int: Number(actor.system.abilities?.int?.value ?? 10) };
 
   // Everyone else in this combat who is on the same scene and still standing.
   const enemies = [];
+  const allies = [];
   const occupied = new Map(); // "i,j" -> {friendly: boolean} for every grid space another creature stands in.
   for ( const combatant of combat.combatants ) {
     const other = combatant.token;
@@ -41,22 +48,37 @@ export function takeSnapshot(tokenDoc, combat) {
     const friendly = !areEnemies(tokenDoc, other);
     for ( const o of other.getOccupiedGridSpaceOffsets() ) occupied.set(`${o.i},${o.j}`, { friendly });
 
-    if ( friendly ) continue;
+    if ( friendly ) {
+      if ( areAllies(tokenDoc, other) ) allies.push({ tokenDoc: other, id: other.id, name: other.name });
+      continue;
+    }
     if ( !other.object || !canSee(token, other.object) ) continue; // Only what the NPC can actually see.
 
+    const a = other.actor;
+    // How dangerous it is up close: its best melee attack (used for opportunity-attack risk), its reach, and
+    // its speed (can it get to us next turn?).
+    const melee = listAttacks(a).filter(x => x.type === "melee");
+    const best = melee.reduce((b, x) => (x.avgDamage > (b?.avgDamage ?? -1) ? x : b), null);
     enemies.push({
       tokenDoc: other,
       token: other.object,
-      actor: other.actor,
+      actor: a,
       id: other.id,
       name: other.name,
-      ac: Number(other.actor.system.attributes?.ac?.value) || 10,
-      hp: Number(other.actor.system.attributes?.hp?.value) || 0,
-      hpMax: Number(other.actor.system.attributes?.hp?.max) || 0
+      ac: Number(a.system.attributes?.ac?.value) || 10,
+      hp: Number(a.system.attributes?.hp?.value) || 0,
+      hpMax: Number(a.system.attributes?.hp?.max) || 0,
+      speed: Number(a.system.attributes?.movement?.walk) || 30,
+      reach: Math.max(5, ...melee.map(x => x.reach)),
+      melee: best ? { toHit: best.toHit, avgDamage: best.avgDamage } : { toHit: 2, avgDamage: 2 }, // Unarmed strike.
+      // Can it act at all? (A stunned PC can't make opportunity attacks or chase.)
+      able: !CANNOT_ACT.some(st => a.statuses.has(st)),
+      concentrating: a.statuses.has("concentrating"),
+      caster: isCaster(a)
     });
   }
 
-  return { self, enemies, occupied, grid, scene: tokenDoc.parent, combat };
+  return { self, enemies, allies, occupied, grid, scene: tokenDoc.parent, combat };
 }
 
 /* -------------------------------------------- */
@@ -74,6 +96,26 @@ export function isDown(combatant) {
   const hp = actor.system.attributes?.hp;
   if ( hp && (hp.value <= 0) ) return true;
   return actor.statuses.has("dead") || actor.statuses.has("unconscious");
+}
+
+/**
+ * Does this creature cast spells? (Spellcasting levels from classes or an NPC's spell level, or any
+ * levelled spell on its sheet.)
+ */
+function isCaster(actor) {
+  const sc = actor.system.attributes?.spell ?? actor.system.attributes?.spellcasting;
+  if ( Number(actor.system.details?.spellLevel) > 0 ) return true;
+  if ( sc && (typeof sc === "object") && Number(sc.level) > 0 ) return true;
+  if ( Object.values(actor.spellcastingClasses ?? {}).length ) return true;
+  return actor.items.some(i => (i.type === "spell") && (Number(i.system.level) > 0));
+}
+
+/** Same side (both hostile, or both friendly)? */
+export function areAllies(a, b) {
+  const D = CONST.TOKEN_DISPOSITIONS;
+  const side = d => (((d.disposition === D.HOSTILE) || (d.disposition === D.SECRET)) ? -1
+    : (d.disposition === D.FRIENDLY ? 1 : 0));
+  return (side(a) !== 0) && (side(a) === side(b));
 }
 
 /**
@@ -101,6 +143,18 @@ export function areEnemies(a, b) {
  * @returns {boolean}
  */
 export function canSee(viewer, other) {
+  return canSeeFrom(viewer, viewer.center, other);
+}
+
+/**
+ * Could the NPC see the other token if it stood with its centre at `from`? (Used to check line of sight for
+ * ranged attacks from spaces it might move to.)
+ * @param {Token} viewer
+ * @param {{x: number, y: number}} from
+ * @param {Token} other
+ * @returns {boolean}
+ */
+export function canSeeFrom(viewer, from, other) {
   if ( other.document.hidden ) return false;
   const senses = viewer.actor?.system.attributes?.senses?.ranges ?? viewer.actor?.system.attributes?.senses ?? {};
   const specialSight = (Number(senses.truesight) > 0) || (Number(senses.blindsight) > 0);
@@ -111,7 +165,7 @@ export function canSee(viewer, other) {
     const scene = viewer.document.parent;
     const level = scene.levels.get(viewer.document._source.level);
     if ( !level ) return true; // Foundry treats "no level" as "nothing collides".
-    const origin = { ...viewer.center, elevation: viewer.document.elevation };
+    const origin = { x: from.x, y: from.y, elevation: viewer.document.elevation };
     const destination = { ...other.center, elevation: other.document.elevation };
     const blocked = CONFIG.Canvas.polygonBackends.sight.testCollision(origin, destination,
       { type: "sight", mode: "any", level });

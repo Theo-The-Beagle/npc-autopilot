@@ -12,7 +12,7 @@
  * It also keeps track of the turn in progress (TurnState) so the GM can stop it at any moment:
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
  */
-import { MODULE_ID, wait } from "./constants.js";
+import { MODULE_ID, t, wait } from "./constants.js";
 import { buildPlan } from "./planner.js";
 
 /* -------------------------------------------- */
@@ -119,19 +119,52 @@ export function onPauseGame(paused) {
 
 /**
  * Carry out a plan. Returns a short record of what happened, for the log card.
+ *
+ * Order of play:
+ *   0. Disengage first if the plan says so (a bonus action such as Nimble Escape, or its action when fleeing),
+ *      or announce a Dash.
+ *   1. Move.
+ *   2. Re-check from where it actually ended up (only from that spot: no second move).
+ *   3. Use Multiattack (posts its card, so the table sees it), then each attack in turn. If the target drops
+ *      part-way, the remaining attacks go to the best other enemy it can hit from where it stands.
  * @param {TurnState} state
  * @param {object} plan     From buildPlan().
  * @returns {Promise<object>}
  */
 export async function executePlan(state, plan) {
-  const result = { moved: 0, attacked: false, hit: false, critical: false, damage: 0, stopped: null, note: null };
+  const result = { moved: 0, attacks: [], disengaged: null, fleeAction: null, stopped: null, note: null };
   const delay = game.settings.get(MODULE_ID, "stepDelay");
   const tokenDoc = state.tokenDoc;
   const combat = state.combat;
+  const stopped = () => ({ ...result, stopped: state.stopReason ?? "turn" });
+
+  await waitWhilePaused(state);
+  if ( !state.live ) return stopped();
+
+  // ---- 0. Disengage / Dash ---------------------------------------------------------------------------------
+  if ( plan.disengage ) {
+    // A bonus action that includes Disengage (Goblin's Nimble Escape, Cunning Action): use the real feature.
+    const activity = tokenDoc.actor.items.get(plan.disengage.itemId)?.system.activities?.get(plan.disengage.activityId);
+    state.executing = true;
+    try {
+      if ( activity && await activity.use({ subsequentActions: false }, { configure: false }, {}) ) {
+        result.disengaged = plan.disengage.name;
+      }
+    } finally {
+      state.executing = false;
+    }
+    if ( !state.live ) return stopped();
+    await step(state, delay);
+  }
+  if ( (plan.kind === "flee") && (plan.fleeAction !== "bonus") ) {
+    // Disengage and Dash are actions every creature has, with no item on the sheet: a short chat line says so.
+    await announce(tokenDoc, plan.fleeAction === "dash" ? "NPCAUTOPILOT.Chat.Dash" : "NPCAUTOPILOT.Chat.Disengage");
+    result.fleeAction = plan.fleeAction;
+    if ( !state.live ) return stopped();
+    await step(state, delay);
+  }
 
   // ---- 1. Move -------------------------------------------------------------------------------------------
-  await waitWhilePaused(state);
-  if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
   if ( plan.waypoints?.length ) {
     state.moving = true;
     try {
@@ -145,88 +178,150 @@ export async function executePlan(state, plan) {
       state.moving = false;
     }
     result.moved = plan.moveCost;
-    if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
+    if ( !state.live ) return stopped();
     await step(state, delay);
   }
   if ( plan.kind !== "attack" ) return result;
 
-  // ---- Re-check from where it actually ended up ----------------------------------------------------------
-  // Terrain or a blocking creature may have stopped it short. Planning again against the same target from the
-  // new position tells us whether it can still attack, and with what.
-  const now = buildPlan(tokenDoc, combat, { targetId: plan.targetId });
-  if ( (now.kind !== "attack") || now.waypoints?.length ) {
-    return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
-  }
+  // ---- 2. Re-check from where it actually ended up ----------------------------------------------------------
+  // Terrain or a blocking creature may have stopped it short. Plan again against the same target, attacking only
+  // from this spot, to see whether it can still attack and with what.
+  let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true });
+  if ( now.kind !== "attack" ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
 
-  const item = tokenDoc.actor.items.get(now.itemId);
-  const activity = item?.system.activities?.get(now.activityId);
-  const targetDoc = tokenDoc.parent.tokens.get(now.targetId);
-  if ( !activity || !targetDoc?.object ) return { ...result, note: "NPCAUTOPILOT.Log.Missing" };
-
-  // ---- Target the victim -----------------------------------------------------------------------------------
-  // dnd5e reads the attacker's targets from game.user.targets (here: the GM's), and uses the target's AC as the
-  // roll's target number when exactly one token is targeted. We put the GM's own targets back afterwards.
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
-  targetDoc.object.setTarget(true, { releaseOthers: true });
-
   state.executing = true;
   try {
-    // ---- 2. Use the activity: posts the normal item card, spends any uses --------------------------------
-    // dnd5e 6.1.1: Activity#use(usage, dialog, message). subsequentActions: false stops it opening the attack
-    // roll on its own, so we can roll without a dialog in the next step.
-    const usage = await activity.use({ subsequentActions: false }, { configure: false }, {});
-    if ( !usage ) return { ...result, note: "NPCAUTOPILOT.Log.UseFailed" };
-    if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
-    await step(state, delay);
+    // ---- 3. Multiattack's own card, then each attack ----------------------------------------------------------
+    if ( now.multiattack?.activityId ) {
+      const ma = tokenDoc.actor.items.get(now.multiattack.itemId)?.system.activities?.get(now.multiattack.activityId);
+      if ( ma ) await ma.use({ subsequentActions: false }, { configure: false }, {});
+      if ( !state.live ) return stopped();
+      await step(state, delay);
+    }
 
-    // The rolls link back to the item card through system.origin, exactly as dnd5e does it itself.
-    const linked = { data: { system: { origin: usage.message?.id } } };
+    let targetId = now.targetId;
+    for ( let n = 0; n < now.attacks.length; n++ ) {
+      let attack = now.attacks[n];
+      let targetDoc = tokenDoc.parent.tokens.get(targetId);
 
-    // ---- 3. Roll to hit -------------------------------------------------------------------------------------
-    // AttackActivity#rollAttack(config, dialog, message) -> D20Roll[]. configure: false skips the roll dialog.
-    // With core dice set to manual entry, the "Roll NPC dice digitally" setting decides whether the GM is asked
-    // to type the dice in (see onPostRollConfiguration below).
-    const attackRolls = await activity.rollAttack({}, { configure: false }, foundry.utils.deepClone(linked));
-    const roll = attackRolls?.[0];
-    if ( !roll ) return { ...result, note: "NPCAUTOPILOT.Log.RollFailed" };
-    result.attacked = true;
+      // Target down (or gone)? Find the best enemy it can still hit from here, keeping the same weapon if it can.
+      if ( !targetDoc?.actor || (Number(targetDoc.actor.system.attributes?.hp?.value) <= 0) ) {
+        const next = buildPlan(tokenDoc, combat, { stayPut: true });
+        if ( next.kind !== "attack" ) break;
+        targetId = next.targetId;
+        targetDoc = tokenDoc.parent.tokens.get(targetId);
+        attack = next.attacks.find(a => a.itemId === attack.itemId) ?? next.attacks[0];
+      }
+      if ( !targetDoc?.object ) { result.note = "NPCAUTOPILOT.Log.Missing"; break; }
 
-    const ac = Number(targetDoc.actor?.system.attributes?.ac?.value) || 10;
-    result.critical = !!roll.isCritical;
-    result.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
-    result.attackTotal = roll.total;
-    result.ac = ac;
-    if ( !result.hit || !state.live ) return { ...result, stopped: state.live ? null : (state.stopReason ?? "turn") };
-    await step(state, delay);
-
-    // ---- 4. Roll damage -------------------------------------------------------------------------------------
-    // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical doubles the dice the dnd5e way
-    // (your world's critical settings, e.g. max dice on crits, still apply).
-    const damageRolls = await activity.rollDamage({ isCritical: result.critical }, { configure: false },
-      foundry.utils.deepClone(linked));
-    if ( !damageRolls?.length ) return { ...result, note: "NPCAUTOPILOT.Log.RollFailed" };
-    const damageMessage = damageRolls[0].parent ?? null; // dnd5e sets roll.parent to the chat message it posts.
-
-    // ---- 5. Apply damage -----------------------------------------------------------------------------------
-    // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
-    // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
-    const damages = dnd5e.dice.aggregateDamageRolls(damageRolls, { respectProperties: true }).map(r => ({
-      value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
-      type: r.options.type,
-      properties: new Set(r.options.properties ?? [])
-    }));
-    result.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
-
-    if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
-      const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
-      await targetDoc.actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
-      result.applied = true;
+      const entry = await makeAttack(state, attack, targetDoc, delay);
+      result.attacks.push(entry);
+      if ( entry.stopped || !state.live ) return stopped();
+      if ( entry.note ) break;
+      if ( n < now.attacks.length - 1 ) await step(state, delay);
     }
     return result;
   } finally {
     state.executing = false;
     canvas.tokens.setTargets(previousTargets, { mode: "replace" });
   }
+}
+
+/**
+ * One attack, the way a GM would click through it: use the activity (item card), roll to hit, roll damage on a
+ * hit, apply it.
+ * @param {TurnState} state
+ * @param {object} attack     From plan.attacks: {itemId, activityId, name, mode, disadvantage}.
+ * @param {TokenDocument} targetDoc
+ * @param {number} delay
+ * @returns {Promise<object>} {name, targetName, total, ac, hit, critical, damage, applied, disadvantage, note}
+ */
+async function makeAttack(state, attack, targetDoc, delay) {
+  const tokenDoc = state.tokenDoc;
+  const entry = { name: attack.name, targetName: targetDoc.name, mode: attack.mode, disadvantage: !!attack.disadvantage,
+    attacked: false, hit: false, critical: false, damage: 0, applied: false, note: null, stopped: null };
+  const item = tokenDoc.actor.items.get(attack.itemId);
+  const activity = item?.system.activities?.get(attack.activityId);
+  if ( !activity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
+
+  // dnd5e reads the attacker's targets from game.user.targets (here: the GM's), and uses the target's AC as the
+  // roll's target number when exactly one token is targeted. executePlan puts the GM's own targets back afterwards.
+  targetDoc.object.setTarget(true, { releaseOthers: true });
+
+  // ---- Use the activity: posts the normal item card, spends any uses ----------------------------------------
+  // dnd5e 6.1.1: Activity#use(usage, dialog, message). subsequentActions: false stops it opening the attack roll on
+  // its own, so we can roll without a dialog next.
+  const usage = await activity.use({ subsequentActions: false }, { configure: false }, {});
+  if ( !usage ) return { ...entry, note: "NPCAUTOPILOT.Log.UseFailed" };
+  if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
+  await step(state, delay);
+
+  // The rolls link back to the item card through system.origin, exactly as dnd5e does it itself.
+  const linked = { data: { system: { origin: usage.message?.id } } };
+
+  // ---- Roll to hit ----------------------------------------------------------------------------------------------
+  // AttackActivity#rollAttack(config, dialog, message) -> D20Roll[]; configure: false skips the dialog.
+  // attackMode: dnd5e remembers the last mode used per weapon, so we always say which: "thrown" for a thrown
+  // javelin, otherwise the weapon's first non-thrown mode (so a javelin used in melee isn't thrown by mistake).
+  // Disadvantage (long range, or an enemy next to the archer) goes in as a roll option: dnd5e doesn't work
+  // these out itself.
+  const modes = (item.system.attackModes ?? []).map(m => m.value).filter(Boolean);
+  const attackMode = attack.mode === "thrown" ? "thrown" : modes.find(m => !m.startsWith("thrown"));
+  const config = {};
+  if ( attackMode ) config.attackMode = attackMode;
+  if ( attack.disadvantage ) config.rolls = [{ options: { disadvantage: true } }];
+  const attackRolls = await activity.rollAttack(config, { configure: false }, foundry.utils.deepClone(linked));
+  const roll = attackRolls?.[0];
+  if ( !roll ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+  entry.attacked = true;
+
+  const ac = Number(targetDoc.actor?.system.attributes?.ac?.value) || 10;
+  entry.critical = !!roll.isCritical;
+  entry.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
+  entry.total = roll.total;
+  entry.ac = ac;
+  if ( !entry.hit ) return entry;
+  if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
+  await step(state, delay);
+
+  // ---- Roll damage ----------------------------------------------------------------------------------------------
+  // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
+  // settings (Combat Configuration -> Critical Damage).
+  const damageRolls = await activity.rollDamage({ isCritical: entry.critical, attackMode }, { configure: false },
+    foundry.utils.deepClone(linked));
+  if ( !damageRolls?.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+  const damageMessage = damageRolls[0].parent ?? null; // dnd5e sets roll.parent to the chat message it posts.
+
+  // ---- Apply damage ---------------------------------------------------------------------------------------------
+  // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
+  // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
+  const damages = dnd5e.dice.aggregateDamageRolls(damageRolls, { respectProperties: true }).map(r => ({
+    value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
+    type: r.options.type,
+    properties: new Set(r.options.properties ?? [])
+  }));
+  entry.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
+
+  if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
+    const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
+    await targetDoc.actor.applyDamage(damages, { ...options, isDelta: true, originatingMessage: damageMessage });
+    entry.applied = true;
+  }
+  return entry;
+}
+
+/**
+ * A one-line chat message for actions with no item on the sheet ("Goblin 2 takes the Dash action.").
+ * Whispered to GMs if the token is hidden, so a hidden NPC doesn't give itself away.
+ */
+async function announce(tokenDoc, key) {
+  const data = {
+    content: `<p>${t(key, { name: foundry.utils.escapeHTML(tokenDoc.name) })}</p>`,
+    speaker: ChatMessage.getSpeaker({ token: tokenDoc })
+  };
+  if ( tokenDoc.hidden ) data.whisper = ChatMessage.getWhisperRecipients("GM").map(u => u.id);
+  return ChatMessage.create(data);
 }
 
 /**

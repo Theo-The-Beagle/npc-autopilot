@@ -1,27 +1,76 @@
 /**
  * The planner: decides what the NPC does this turn.
  *
- * Stage 1 rule (melee mooks): go for the nearest enemy it can see, measured by the path it would actually walk
- * (not as the crow flies), and hit it with whichever single melee attack does the most expected damage
- * (chance to hit x average damage). If no enemy can be reached this turn, walk towards the nearest one.
+ * HOW IT CHOOSES (Stage 2)
+ * It tries every space it could end its move in, every enemy it can see and every way it has of attacking
+ * (its Multiattack routines, or one attack), and gives each combination a score:
  *
- * The result is a plain object (a "plan") with no live documents in it, so it can be stored on the approval card
- * and shown to the GM before anything happens.
+ *   score = expected damage            (chance to hit x average damage, for every attack it makes)
+ *         + target bonuses             (finishing a target off; weak targets for Int 6+; casters and
+ *                                        concentrating enemies for Int 12+)
+ *         - opportunity-attack risk    (damage it expects to take for walking out of an enemy's reach)
+ *         - exposure                   (ending its turn where enemies can hit it, for profiles that keep away)
+ *
+ * The highest score is the plan. The second-highest distinct plan (another target or another way of attacking)
+ * is what the card's "Next option" button shows.
+ *
+ * INTELLIGENCE BANDS (the creature's Int score)
+ *   1-5   goes for the nearest enemy, fills each attack with its best attack, never retreats, and hardly cares
+ *         about opportunity attacks.
+ *   6-11  goes for the weakest enemy it can hit, uses Multiattack properly, avoids opportunity attacks
+ *         (Disengage with a bonus action if it has one), and pulls back when badly hurt.
+ *   12+   as 6-11, plus it focuses spellcasters and enemies holding concentration. (Area spells and healing
+ *         allies come with spells, in Stage 3.)
+ *
+ * TACTICS PROFILES only change the weights (see PROFILES below); they never add special rules.
+ *
+ * The plan is a plain object (no live documents), so it can be stored on the approval card.
  */
-import { takeSnapshot } from "./snapshot.js";
-import { findApproaches } from "./pathing.js";
+import { TACTICS } from "./constants.js";
+import { takeSnapshot, canSeeFrom } from "./snapshot.js";
+import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
+import { listAttacks, parseMultiattack, findBonusDisengage, attackMode, hitChance } from "./actions.js";
+
+/**
+ * Weights for each tactics profile.
+ *   ranged     Multiplier on the value of ranged attacks (an archer would rather shoot than stab for the same damage).
+ *   keepAway   How much it dislikes ending its turn where enemies can hit it (0 = doesn't care).
+ *   oaFear     How much it weighs damage from opportunity attacks it would provoke (1 = at face value).
+ *   flee       Retreats when its HP falls to this fraction of its maximum (Int 6+ only; 0 = never).
+ *   weak       How much it prefers hurt enemies (Int 6+).
+ *   allies     Bonus for ending next to an ally (Guardian).
+ */
+const PROFILES = {
+  [TACTICS.BRUTE]:      { ranged: 0.8, keepAway: 0,   oaFear: 0.5, flee: 0.15, weak: 1,   allies: 0 },
+  [TACTICS.SKIRMISHER]: { ranged: 1.0, keepAway: 0.4, oaFear: 1.5, flee: 0.25, weak: 1.5, allies: 0 },
+  [TACTICS.ARCHER]:     { ranged: 1.3, keepAway: 1.0, oaFear: 1.2, flee: 0.25, weak: 1,   allies: 0 },
+  [TACTICS.CASTER]:     { ranged: 1.2, keepAway: 1.0, oaFear: 1.5, flee: 0.3,  weak: 1,   allies: 0 },
+  [TACTICS.GUARDIAN]:   { ranged: 0.9, keepAway: 0,   oaFear: 1.0, flee: 0,    weak: 0.5, allies: 1 },
+  [TACTICS.COWARD]:     { ranged: 1.2, keepAway: 1.5, oaFear: 2.0, flee: 0.5,  weak: 1,   allies: 0 }
+};
+
+/** Int bands, from the creature's Intelligence score. */
+export function intBand(int) {
+  if ( int <= 5 ) return "low";
+  if ( int <= 11 ) return "mid";
+  return "high";
+}
 
 /**
  * Build a plan for a token's turn.
  * @param {TokenDocument} tokenDoc
  * @param {Combat} combat
  * @param {object} [options]
- * @param {string} [options.targetId]   Force this target (Change target, or replaying a card's plan on Play it).
+ * @param {string} [options.targetId]   Only consider this target (Change target, or replaying a card's plan).
  * @param {boolean} [options.gmChoice]  True if the GM picked that target, so the card says so.
- * @returns {object}                    The plan (see the bottom of this function for its fields).
+ * @param {number} [options.rank]       0 = the best plan, 1 = the next best ("Next option"), and so on.
+ * @param {boolean} [options.stayPut]   Only consider attacking from where it stands (the re-check after moving).
+ * @param {string} [options.choice]     Pick this choice again if it's still possible (Play it replays the card).
+ * @param {boolean} [options.skipFlee]  Don't consider retreating (Next option on a retreat card).
+ * @returns {object}                    The plan (see makePlan for its fields).
  */
-export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false }={}) {
+export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -31,157 +80,374 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false }={}) {
     turn: combat.turn,
     name: tokenDoc.name,
     tactics: getTactics(tokenDoc),
-    kind: "none",        // "attack" (maybe after moving), "move" (can't reach anyone this turn) or "none".
-    reason: "",          // Localisation key + data explaining the choice.
+    kind: "none",        // "attack" (maybe after moving), "move" (can't hit anyone this turn), "flee" or "none".
+    reason: "",          // For "none"/"move": a localisation key + data explaining why.
     reasonData: {},
-    options: []          // Every enemy it could go for, for the Change target buttons.
+    why: [],             // For attacks and fleeing: short reasons, each {key, data}, joined on the card.
+    notes: [],           // Things the GM should know (e.g. "couldn't read its Multiattack").
+    options: [],         // Every enemy it could go for, for the Change target buttons.
+    rank: 0,
+    hasNext: false,
+    choice: null         // Id of the option chosen ("<enemy id>|<attacks>"), so Play it can replay exactly that.
   };
 
   const snap = takeSnapshot(tokenDoc, combat);
   if ( !snap ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NotViewed" };
 
-  const attacks = listMeleeAttacks(tokenDoc.actor);
-  if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoMelee" };
+  const actor = tokenDoc.actor;
+  const attacks = listAttacks(actor);
+  if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
   if ( !snap.enemies.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoEnemies" };
 
-  // Work out a route to every visible enemy (one search for all of them), using the longest reach the NPC has.
-  const maxReach = Math.max(...attacks.map(a => a.reach));
-  const approaches = findApproaches(snap, maxReach);
-  const candidates = [];
-  for ( const enemy of snap.enemies ) {
-    const approach = approaches.get(enemy.id);
-    if ( approach ) candidates.push({ enemy, approach });
-  }
-  plan.options = candidates
-    .map(c => ({ id: c.enemy.id, name: c.enemy.name, distance: Math.round(c.approach.totalCost),
-      arrives: c.approach.arrives }))
+  const ctx = makeContext(snap, attacks, plan);
+  plan.int = snap.self.int;
+  plan.band = ctx.band;
+
+  // Routes to every enemy (by the path it would really walk), for "nearest" and for the Change target list.
+  const approaches = findApproaches(snap, ctx.closeReach);
+  plan.options = snap.enemies
+    .filter(e => approaches.has(e.id) || ctx.canShoot)
+    .map(e => {
+      const a = approaches.get(e.id);
+      return { id: e.id, name: e.name, distance: Math.round(a?.totalCost ?? straightDistance(snap, snap.self.tokenDoc, e)),
+        arrives: true };
+    })
     .sort((a, b) => a.distance - b.distance);
-  if ( !candidates.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoRoute" };
+  if ( !plan.options.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoRoute" };
+  ctx.nearestId = plan.options[0].id;
 
-  // Pick the target: the GM's choice if given, else reachable-this-turn first, then nearest by path,
-  // then the one it would hurt most.
-  for ( const c of candidates ) c.best = bestAttackAt(snap, attacks, c.enemy, c.approach.end);
-  let chosen;
-  if ( targetId ) chosen = candidates.find(c => c.enemy.id === targetId);
-  if ( !chosen ) {
-    candidates.sort((a, b) => (Number(b.approach.arrives && !!b.best) - Number(a.approach.arrives && !!a.best))
-      || (a.approach.totalCost - b.approach.totalCost)
-      || ((b.best?.expected ?? 0) - (a.best?.expected ?? 0)));
-    chosen = candidates[0];
+  // ---- Badly hurt? Pull back (Int 6+, and only if the profile ever retreats) ------------------------------------
+  if ( !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) && shouldFlee(snap, ctx) ) {
+    const flee = planFlee(snap, ctx);
+    if ( flee ) return finish({ ...plan, choice: "flee", hasNext: true }, flee, snap, ctx);
   }
 
-  const { enemy, approach, best } = chosen;
-  Object.assign(plan, {
-    gmChoice: !!gmChoice && (enemy.id === targetId), // Kept on the plan so Play it can pass it on.
-    targetId: enemy.id,
-    targetName: enemy.name,
-    targetAC: enemy.ac,
-    waypoints: approach.waypoints,
-    moveCost: Math.round(approach.moveCost),
-    totalCost: Math.round(approach.totalCost)
-  });
+  // ---- Score every (space, target, way of attacking) --------------------------------------------------------------
+  const spaces = stayPut ? reachableSpaces(snap, 0) : reachableSpaces(snap);
+  let targets = snap.enemies;
+  if ( targetId ) targets = targets.filter(e => e.id === targetId);
+  else if ( ctx.band === "low" ) targets = targets.filter(e => e.id === ctx.nearestId); // Dumb: nearest only.
 
-  if ( approach.arrives && best ) {
-    Object.assign(plan, {
-      kind: "attack",
-      itemId: best.activity.item.id,   // The executor finds the activity again with
-      activityId: best.activity.id,    // actor.items.get(itemId).system.activities.get(activityId).
-      activityName: best.activity.item.name === best.activity.name || !best.activity.name
-        ? best.activity.item.name : `${best.activity.item.name} (${best.activity.name})`,
-      toHit: best.toHit,
-      chance: Math.round(best.chance * 100),
-      avgDamage: Math.round(best.avgDamage)
-    });
-    plan.reason = plan.gmChoice ? "NPCAUTOPILOT.Reason.GMChoice" : "NPCAUTOPILOT.Reason.Nearest";
-  } else {
-    plan.kind = approach.waypoints.length ? "move" : "none";
-    plan.reason = plan.gmChoice ? "NPCAUTOPILOT.Reason.GMChoiceOutOfReach" : "NPCAUTOPILOT.Reason.OutOfReach";
-  }
-  plan.reasonData = { target: enemy.name, distance: plan.totalCost, units: snap.grid.units || "ft" };
-  return plan;
-}
-
-/* -------------------------------------------- */
-/*  Attacks                                      */
-/* -------------------------------------------- */
-
-/**
- * Every melee attack activity the NPC can use as its action.
- * dnd5e 6: items hold activities in item.system.activities; attack activities have type "attack" and
- * attack.type.value "melee" or "ranged".
- * Multiattack is a separate feature with no attack activity of its own, so Stage 1 ignores it (Stage 2).
- * @param {Actor5e} actor
- * @returns {{activity: object, reach: number, toHit: number, avgDamage: number}[]}
- */
-export function listMeleeAttacks(actor) {
-  const attacks = [];
-  for ( const item of actor.items ) {
-    for ( const activity of item.system.activities ?? [] ) {
-      if ( activity.type !== "attack" ) continue;
-      if ( activity.attack?.type?.value !== "melee" ) continue;
-      if ( !["action", ""].includes(activity.activation?.type ?? "") ) continue; // Not bonus actions, reactions etc.
-      if ( activity.canUse === false ) continue;
-      attacks.push({
-        activity,
-        reach: Number(item.system.range?.reach) || Number(activity.range?.reach) || 5,
-        toHit: Math.round(averageOf(activity.labels?.toHit)),
-        avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0)
-      });
+  const candidates = [];
+  for ( const space of spaces ) {
+    const here = spaceInfo(snap, ctx, space);
+    for ( const enemy of targets ) {
+      const best = bestRoutineAt(snap, ctx, here, enemy);
+      if ( !best ) continue;
+      candidates.push(scoreCandidate(snap, ctx, here, enemy, best));
     }
   }
-  return attacks;
+
+  // Keep the best space for each distinct choice (target + way of attacking), then rank them.
+  const distinct = new Map();
+  for ( const c of candidates ) {
+    const id = `${c.enemy.id}|${c.best.label}`;
+    if ( !distinct.has(id) || (c.score > distinct.get(id).score) ) distinct.set(id, c);
+  }
+  const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
+
+  if ( ranked.length ) {
+    let index = choice ? ranked.findIndex(c => `${c.enemy.id}|${c.best.label}` === choice) : -1;
+    if ( index < 0 ) index = rank % ranked.length;
+    const pick = ranked[index];
+    plan.rank = index;
+    plan.hasNext = ranked.length > 1;
+    plan.choice = `${pick.enemy.id}|${pick.best.label}`;
+    return finish(plan, attackPlan(snap, ctx, pick, { gmChoice: !!gmChoice && (pick.enemy.id === targetId) }), snap, ctx);
+  }
+
+  // ---- Nobody to hit this turn: move towards a target -------------------------------------------------------------
+  if ( stayPut ) return { ...plan, reason: "NPCAUTOPILOT.Reason.FellShort" };
+  return finish(plan, movePlan(snap, ctx, approaches, targetId, gmChoice), snap, ctx);
+}
+
+/* -------------------------------------------- */
+/*  Setting up                                   */
+/* -------------------------------------------- */
+
+/**
+ * Everything about the NPC that doesn't change from space to space.
+ */
+function makeContext(snap, attacks, plan) {
+  const actor = snap.self.actor;
+  const profile = PROFILES[plan.tactics] ?? PROFILES[TACTICS.BRUTE];
+  const band = intBand(snap.self.int);
+
+  // Ways of attacking: each Multiattack routine, and every single attack on its own (always allowed).
+  const routines = parseMultiattack(actor, attacks);
+  const hasMultiattack = actor.items.some(i => (i.system.identifier === "multiattack") || /^multiattack\b/i.test(i.name));
+  if ( hasMultiattack && !routines.length ) plan.notes.push("NPCAUTOPILOT.Note.MultiattackUnread");
+  const byKey = new Map(attacks.map(a => [a.key, a]));
+  const ways = [
+    ...routines.map(r => ({ multiattack: { itemId: r.itemId, activityId: r.activityId, name: r.name },
+      slots: r.slots.map(sl => ({ attacks: sl.keys.map(k => byKey.get(k)).filter(Boolean), only: sl.only })) })),
+    ...attacks.map(a => ({ multiattack: null, slots: [{ attacks: [a], only: null }] }))
+  ];
+
+  return {
+    profile, band, attacks, ways,
+    disengage: findBonusDisengage(actor),
+    // The reach used to find routes "to" an enemy: its longest melee reach, or 5 ft for a creature with only
+    // ranged attacks (used when it has to walk towards someone it can't shoot yet).
+    closeReach: Math.max(5, ...attacks.filter(a => a.type === "melee").map(a => a.reach)),
+    canShoot: attacks.some(a => a.range),
+    longestRange: Math.max(0, ...attacks.map(a => a.range ?? 0))
+  };
 }
 
 /**
- * The best attack to use against an enemy from a given position, or null if none reaches.
- * @returns {{activity: object, toHit: number, chance: number, avgDamage: number, expected: number}|null}
+ * Facts about one space: who could hit the NPC there, whether it's next to an enemy (disadvantage on ranged
+ * attacks), and the opportunity attacks it would provoke getting there.
  */
-function bestAttackAt(snap, attacks, enemy, position) {
-  const distance = distanceBetween(snap, position, enemy);
+function spaceInfo(snap, ctx, space) {
+  const doc = snap.self.tokenDoc;
+  const here = { x: doc.x, y: doc.y };
+  const atStart = space.cost === 0;
+  const info = { space, point: space.point, oaRisk: 0, provokers: [], threatenedBy: 0, reachableBy: 0, nearAlly: false };
+
+  for ( const e of snap.enemies ) {
+    if ( !e.able ) continue;
+    const dEnd = distanceBetween(snap, space.point, e);
+    // Leaving an enemy's reach provokes an opportunity attack (walking around inside its reach doesn't).
+    if ( !atStart && (distanceBetween(snap, here, e) <= e.reach) && (dEnd > e.reach) ) {
+      info.provokers.push(e);
+      info.oaRisk += hitChance(e.melee.toHit, snap.self.ac) * e.melee.avgDamage;
+    }
+    if ( dEnd <= e.reach ) info.threatenedBy++;                       // It can hit us right where we stand.
+    else if ( dEnd <= e.speed + e.reach ) info.reachableBy++;         // It can walk up and hit us next turn.
+    if ( dEnd <= 5 ) info.enemyAdjacent = true;                        // Ranged attacks at disadvantage.
+  }
+  info.nearAlly = snap.allies.some(a => distanceBetween(snap, space.point, a) <= 5);
+  return info;
+}
+
+/* -------------------------------------------- */
+/*  Attacks from a space                         */
+/* -------------------------------------------- */
+
+/**
+ * The best way of attacking `enemy` from this space: for each way (a Multiattack routine or one attack),
+ * fill each slot with the attack that does the most expected damage from here.
+ * @returns {{label: string, multiattack: object|null, attacks: object[], expected: number}|null}
+ */
+function bestRoutineAt(snap, ctx, here, enemy) {
+  const distance = distanceBetween(snap, here.point, enemy);
+  let los; // Line of sight from this space, worked out only if a ranged attack needs it.
+  const sight = () => los ??= canSeeFrom(snap.self.token, snap.self.tokenDoc.getCenterPoint(here.point), enemy.token);
+
   let best = null;
-  for ( const a of attacks ) {
-    if ( distance > a.reach ) continue;
-    const chance = hitChance(a.toHit, enemy.ac);
-    const expected = chance * a.avgDamage;
-    if ( !best || (expected > best.expected) ) best = { ...a, chance, expected };
+  for ( const way of ctx.ways ) {
+    const chosen = [];
+    let expected = 0;
+    for ( const slot of way.slots ) {
+      let pick = null;
+      for ( const a of slot.attacks ) {
+        const needsSight = !((a.type === "melee") && (distance <= a.reach));
+        const mode = attackMode(a, distance, { lineOfSight: needsSight ? sight() : true,
+          enemyAdjacent: !!here.enemyAdjacent, only: slot.only });
+        if ( !mode ) continue;
+        const chance = hitChance(a.toHit, enemy.ac, mode.disadvantage);
+        const value = chance * a.avgDamage * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
+        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, chance, value, damage: chance * a.avgDamage };
+      }
+      if ( pick ) { chosen.push(pick); expected += pick.damage; }
+    }
+    if ( !chosen.length ) continue;
+    const value = chosen.reduce((s, c) => s + c.value, 0);
+    if ( !best || (value > best.value) ) {
+      best = { way, chosen, expected, value,
+        label: way.multiattack ? `ma:${way.slots.length}:${chosen.map(c => c.attack.key).join(",")}` : chosen[0].attack.key };
+    }
   }
   return best;
 }
 
 /**
- * Chance to hit: roll d20 + bonus, hit on total >= AC. A natural 1 always misses and a natural 20 always hits,
- * so the chance is clamped between 5% and 95%.
+ * Turn (space, target, attacks) into a score.
  */
-export function hitChance(toHit, ac) {
-  return Math.clamp((21 - (ac - toHit)) / 20, 0.05, 0.95);
-}
+function scoreCandidate(snap, ctx, here, enemy, best) {
+  const { profile, band } = ctx;
+  const why = [];
+  let score = best.value;
 
-/**
- * Average of a roll formula ("1d6 + 3" -> 6.5). Unknown or empty formulas count as 0.
- * Uses Foundry's Roll#evaluateSync({minimize|maximize}) so it understands any dice formula.
- */
-export function averageOf(formula) {
-  if ( !formula ) return 0;
-  try {
-    const clean = String(formula).replace(/^\s*\+/, "");
-    const min = new Roll(clean).evaluateSync({ minimize: true, strict: false }).total;
-    const max = new Roll(clean).evaluateSync({ maximize: true, strict: false }).total;
-    return (min + max) / 2;
-  } catch {
-    return 0;
+  // Finishing a target off is worth more than the damage alone (one less enemy acting).
+  if ( (band !== "low") && (best.expected >= enemy.hp) ) {
+    score += 4;
+    why.push({ key: "NPCAUTOPILOT.Why.Finish", data: { target: enemy.name } });
   }
+  // Weak targets (Int 6+): the lower its HP compared with the other enemies, the better.
+  if ( band !== "low" ) {
+    const maxHp = Math.max(...snap.enemies.map(e => e.hp), 1);
+    score += profile.weak * 3 * (1 - (enemy.hp / maxHp));
+  }
+  // Casters and concentration (Int 12+).
+  if ( band === "high" ) {
+    if ( enemy.concentrating ) { score += 4; why.push({ key: "NPCAUTOPILOT.Why.Concentrating", data: { target: enemy.name } }); }
+    else if ( enemy.caster ) { score += 2; why.push({ key: "NPCAUTOPILOT.Why.Caster", data: { target: enemy.name } }); }
+  }
+
+  // Opportunity attacks: with a bonus-action Disengage (Nimble Escape...) it walks away freely.
+  // Low Int creatures barely think about them.
+  let disengage = null;
+  if ( here.oaRisk > 0 ) {
+    if ( ctx.disengage && (band !== "low") ) disengage = ctx.disengage;
+    else score -= here.oaRisk * profile.oaFear * (band === "low" ? 0.3 : 1);
+  }
+
+  // Exposure: profiles that keep away don't want to end where enemies can hit them (Int 6+ think about it).
+  if ( (band !== "low") && profile.keepAway ) {
+    score -= profile.keepAway * ((here.threatenedBy * 3) + here.reachableBy);
+  }
+  if ( profile.allies && here.nearAlly ) score += profile.allies;
+
+  // Tie-break: don't wander without reason.
+  score -= here.space.cost * 0.01;
+
+  return { here, enemy, best, score, why, disengage };
+}
+
+/* -------------------------------------------- */
+/*  Fleeing                                      */
+/* -------------------------------------------- */
+
+/** Should it pull back this turn? Int 6+, profile allows it, HP at or below the threshold, and an enemy is near. */
+function shouldFlee(snap, ctx) {
+  const { self } = snap;
+  if ( (ctx.band === "low") || !ctx.profile.flee || !self.hpMax ) return false;
+  if ( (self.hp / self.hpMax) > ctx.profile.flee ) return false;
+  const here = { x: self.tokenDoc.x, y: self.tokenDoc.y };
+  return snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.speed + e.reach));
 }
 
 /**
- * Distance for reach purposes between the NPC (with its top-left corner at `position`) and an enemy.
+ * Move as far from the enemies as it can. If an enemy is next to it, it Disengages first (bonus action if it has
+ * one, else its action); otherwise it Dashes (double move).
+ */
+function planFlee(snap, ctx) {
+  const { self } = snap;
+  const here = { x: self.tokenDoc.x, y: self.tokenDoc.y };
+  const threatened = snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.reach));
+  const action = threatened ? (ctx.disengage ? "bonus" : "disengage") : "dash";
+  const spaces = reachableSpaces(snap, action === "dash" ? self.speed * 2 : self.speed);
+  let best = null;
+  for ( const space of spaces ) {
+    const nearest = Math.min(...snap.enemies.map(e => distanceBetween(snap, space.point, e) - e.speed - e.reach));
+    if ( !best || (nearest > best.nearest) ) best = { space, nearest };
+  }
+  if ( !best || (best.space.cost === 0) ) return null;
+  return { kind: "flee", space: best.space, action, disengage: action === "bonus" ? ctx.disengage : null,
+    why: [{ key: "NPCAUTOPILOT.Why.Flee", data: { hp: self.hp, max: self.hpMax } }] };
+}
+
+/* -------------------------------------------- */
+/*  Turning a choice into a plan                 */
+/* -------------------------------------------- */
+
+function attackPlan(snap, ctx, pick, { gmChoice }) {
+  const { here, enemy, best, why, disengage } = pick;
+  const reasons = [...why];
+  if ( gmChoice ) reasons.unshift({ key: "NPCAUTOPILOT.Why.GMChoice", data: {} });
+  else if ( ctx.band === "low" ) reasons.unshift({ key: "NPCAUTOPILOT.Why.Nearest", data: { target: enemy.name } });
+  else if ( !reasons.length ) reasons.unshift({ key: "NPCAUTOPILOT.Why.BestDamage", data: { target: enemy.name } });
+  if ( best.chosen.some(c => c.mode.mode !== "melee") && here.space.cost && !here.threatenedBy ) {
+    reasons.push({ key: "NPCAUTOPILOT.Why.KeepRange", data: {} });
+  }
+  if ( disengage ) reasons.push({ key: "NPCAUTOPILOT.Why.Disengage", data: { feature: disengage.name } });
+  else if ( here.provokers.length ) {
+    reasons.push({ key: "NPCAUTOPILOT.Why.Provokes", data: { names: here.provokers.map(e => e.name).join(", ") } });
+  }
+  return { kind: "attack", space: here.space, enemy, best, why: reasons, disengage };
+}
+
+function movePlan(snap, ctx, approaches, targetId, gmChoice) {
+  // Head for the GM's target, or the nearest enemy. A creature that can only shoot heads for the nearest point
+  // in range instead of walking up to it.
+  let enemy = snap.enemies.find(e => e.id === (targetId ?? null)) ?? null;
+  let approach = enemy ? approaches.get(enemy.id) : null;
+  if ( !enemy ) {
+    for ( const e of snap.enemies ) {
+      const a = approaches.get(e.id);
+      if ( a && (!approach || (a.totalCost < approach.totalCost)) ) { enemy = e; approach = a; }
+    }
+  }
+  if ( enemy && ctx.canShoot && !ctx.attacks.some(a => a.type === "melee") ) {
+    approach = findApproaches(snap, ctx.longestRange).get(enemy.id) ?? approach;
+  }
+  if ( !enemy || !approach ) return { kind: "none", reason: "NPCAUTOPILOT.Reason.NoRoute" };
+  return {
+    kind: approach.waypoints.length ? "move" : "none", enemy, approach,
+    reason: (gmChoice && targetId) ? "NPCAUTOPILOT.Reason.GMChoiceOutOfReach" : "NPCAUTOPILOT.Reason.OutOfReach"
+  };
+}
+
+/**
+ * Fill in the plan object from a choice. Only here do we ask Foundry for the actual route.
+ */
+function finish(plan, choice, snap, ctx) {
+  const units = snap.grid.units || "ft";
+  if ( choice.kind === "none" && !choice.enemy ) return { ...plan, reason: choice.reason };
+
+  if ( choice.kind === "move" || (choice.kind === "none") ) {
+    const { enemy, approach } = choice;
+    return Object.assign(plan, {
+      kind: choice.kind, targetId: enemy.id, targetName: enemy.name, targetAC: enemy.ac,
+      waypoints: approach.waypoints, moveCost: Math.round(approach.moveCost), totalCost: Math.round(approach.totalCost),
+      gmChoice: choice.reason === "NPCAUTOPILOT.Reason.GMChoiceOutOfReach",
+      reason: choice.reason, reasonData: { target: enemy.name, distance: Math.round(approach.totalCost), units }
+    });
+  }
+
+  const route = choice.space.route();
+  Object.assign(plan, {
+    kind: choice.kind,
+    waypoints: route.waypoints,
+    moveCost: Math.round(route.moveCost),
+    why: choice.why,
+    disengage: choice.disengage ?? null,   // {itemId, activityId, name}: a bonus action used before moving.
+    reasonData: { units }
+  });
+  // Foundry may stop the route short (difficult terrain, a creature in the way). The executor re-checks from
+  // wherever it actually ends up, so the plan stays honest.
+  plan.end = route.end;
+
+  if ( choice.kind === "flee" ) {
+    plan.fleeAction = choice.action; // "bonus" (Disengage as a bonus action), "disengage" (its action) or "dash".
+    return plan;
+  }
+
+  const { enemy, best } = choice;
+  Object.assign(plan, {
+    targetId: enemy.id, targetName: enemy.name, targetAC: enemy.ac,
+    gmChoice: choice.why.some(w => w.key === "NPCAUTOPILOT.Why.GMChoice"),
+    multiattack: best.way.multiattack,   // {itemId, activityId, name} or null for a single attack.
+    attacks: best.chosen.map(c => ({
+      itemId: c.attack.itemId, activityId: c.attack.activityId, name: c.attack.name,
+      mode: c.mode.mode, disadvantage: c.mode.disadvantage,
+      toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10
+    })),
+    expected: Math.round(best.expected * 10) / 10,
+    totalCost: plan.moveCost
+  });
+  return plan;
+}
+
+/* -------------------------------------------- */
+/*  Distances                                    */
+/* -------------------------------------------- */
+
+/**
+ * Distance for reach and range between the NPC (with its top-left corner at `position`) and another creature.
  * Square grids: count grid spaces, diagonals included, between the nearest spaces each covers (the 5e way).
  * Other grids: Foundry's measured distance between centres, less the tokens' sizes.
+ * @param {object} snap
+ * @param {{x:number, y:number}} position
+ * @param {{tokenDoc: TokenDocument, token?: Token}} other
  */
-export function distanceBetween(snap, position, enemy) {
+export function distanceBetween(snap, position, other) {
   const { grid, self } = snap;
   if ( grid.isSquare ) {
     const mine = self.tokenDoc.getOccupiedGridSpaceOffsets({ x: position.x, y: position.y });
-    const theirs = enemy.tokenDoc.getOccupiedGridSpaceOffsets();
+    const theirs = other.tokenDoc.getOccupiedGridSpaceOffsets();
     let min = Infinity;
     for ( const a of mine ) for ( const b of theirs ) {
       min = Math.min(min, Math.max(Math.abs(a.i - b.i), Math.abs(a.j - b.j)) * grid.distance);
@@ -189,8 +455,14 @@ export function distanceBetween(snap, position, enemy) {
     return min;
   }
   const from = self.tokenDoc.getCenterPoint({ x: position.x, y: position.y });
-  const to = enemy.token.center;
+  const to = other.tokenDoc.getCenterPoint();
   const centres = grid.measurePath([from, to]).distance;
   const size = d => (Math.max(d.width, d.height) - 1) * grid.distance / 2;
-  return Math.max(0, centres - size(self.tokenDoc) - size(enemy.tokenDoc));
+  return Math.max(0, centres - size(self.tokenDoc) - size(other.tokenDoc));
 }
+
+/** As the crow flies, for enemies there's no walking route to (a ranged attacker may still shoot them). */
+function straightDistance(snap, doc, enemy) {
+  return distanceBetween(snap, { x: doc.x, y: doc.y }, enemy);
+}
+
