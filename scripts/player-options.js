@@ -20,6 +20,7 @@ import { buildPlan } from "./planner.js";
 import { describeAttacks } from "./approval-card.js";
 import { runPlayerTurn } from "./turns.js";
 import { isEligible } from "./token-config.js";
+import { KINDS, trackingOn, readEconomy, spend, adjustExtra, setPerTurn, perTurn } from "./economy.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -629,7 +630,8 @@ export class PlayerOptions extends ApplicationV2 {
     classes: ["npca-options"],
     window: { title: "NPCAUTOPILOT.Options.Title", icon: "fa-solid fa-list-check", resizable: true },
     position: { width: 380, height: "auto", top: 90, left: 110 },
-    actions: { use: PlayerOptions.#onUse, runTurn: PlayerOptions.#onRunTurn }
+    actions: { use: PlayerOptions.#onUse, runTurn: PlayerOptions.#onRunTurn, pip: PlayerOptions.#onPip,
+      more: PlayerOptions.#onMore, less: PlayerOptions.#onLess }
   };
 
   /** The one window on this client. */
@@ -693,6 +695,7 @@ export class PlayerOptions extends ApplicationV2 {
       plan,
       shared,
       canRun,
+      economy: economyFor(tokenDoc),
       suggested: shared ? new Set(shared.keys) : suggestedKeys(plan),
       canUse: tokenDoc.actor.isOwner,
       cond,
@@ -782,6 +785,7 @@ export class PlayerOptions extends ApplicationV2 {
 
     return `
       ${conditions}
+      ${economyHTML(context.economy, context.canUse)}
       ${suggestion}
       ${run}
       <div class="npca-move"><i class="fa-solid fa-person-walking"></i> ${move}${otherSpeeds}</div>
@@ -802,6 +806,39 @@ export class PlayerOptions extends ApplicationV2 {
     const top = content.scrollTop;
     content.innerHTML = result;
     content.scrollTop = top;
+  }
+
+  /** @override */
+  _onRender(context, options) {
+    super._onRender(context, options);
+    // The "per turn" boxes: save as soon as one changes.
+    for ( const input of this.element.querySelectorAll("input[data-per-turn]") ) {
+      input.addEventListener("change", () => {
+        const actor = this.tokenDoc?.actor;
+        if ( actor?.isOwner ) setPerTurn(actor, { [input.dataset.perTurn]: Number(input.value) });
+      });
+    }
+  }
+
+  /**
+   * Click on a pip: a full one is spent, an empty one is given back (fixing the count by hand).
+   * @this {PlayerOptions}
+   */
+  static #onPip(event, target) {
+    const combatant = combatantOf(this.tokenDoc);
+    if ( combatant?.isOwner ) spend(combatant, target.dataset.kind, target.dataset.full === "true" ? 1 : -1);
+  }
+
+  /** + : one more of a kind this turn only (anything Action Surge and Haste don't cover). @this {PlayerOptions} */
+  static #onMore(event, target) {
+    const combatant = combatantOf(this.tokenDoc);
+    if ( combatant?.isOwner ) adjustExtra(combatant, target.dataset.kind, 1);
+  }
+
+  /** − : one fewer this turn. @this {PlayerOptions} */
+  static #onLess(event, target) {
+    const combatant = combatantOf(this.tokenDoc);
+    if ( combatant?.isOwner ) adjustExtra(combatant, target.dataset.kind, -1);
   }
 
   /**
@@ -825,6 +862,58 @@ export class PlayerOptions extends ApplicationV2 {
     const activity = actor.items.get(target.dataset.itemId)?.system.activities?.get(target.dataset.activityId);
     if ( activity ) await activity.use({ event });
   }
+}
+
+/* -------------------------------------------- */
+/*  Actions, bonus actions and reactions         */
+/* -------------------------------------------- */
+
+/**
+ * What the character has left this turn, if the counting is on and it's in a started combat.
+ * @param {TokenDocument} tokenDoc
+ */
+function economyFor(tokenDoc) {
+  if ( !trackingOn() ) return null;
+  const combatant = combatantOf(tokenDoc);
+  if ( !combatant ) return null;
+  return { ...readEconomy(combatant), perTurn: perTurn(tokenDoc.actor) };
+}
+
+/**
+ * The pips at the top of the window: one per action, bonus action and reaction, full while it's still there. Clicking
+ * a pip fixes the count by hand; + and − change this turn's total; "Per turn" sets the usual amounts.
+ * @param {object|null} economy   From economyFor.
+ * @param {boolean} canEdit       This user owns the character.
+ */
+function economyHTML(economy, canEdit) {
+  if ( !economy ) return "";
+  const icons = { action: "fa-solid fa-circle", bonus: "fa-solid fa-play", reaction: "fa-solid fa-rotate-left" };
+  const dis = canEdit ? "" : "disabled";
+  const rows = KINDS.map(kind => {
+    const { max, used, left } = economy[kind];
+    const pips = [];
+    for ( let i = 0; i < Math.max(max, used); i++ ) {
+      const full = i < left;
+      const over = i >= max; // Used more than it had (fixed by hand, or a second reaction): shown in red.
+      pips.push(`<button type="button" class="npca-pip${full ? " npca-full" : ""}${over ? " npca-over" : ""}"
+        data-action="pip" data-kind="${kind}" data-full="${full}" ${dis}
+        data-tooltip="${t(full ? "NPCAUTOPILOT.Economy.Spend" : "NPCAUTOPILOT.Economy.Restore")}"><i class="${icons[kind]}"></i></button>`);
+    }
+    const adjust = canEdit ? `<span class="npca-adjust">
+        <button type="button" data-action="less" data-kind="${kind}" data-tooltip="${t("NPCAUTOPILOT.Economy.Less")}">−</button>
+        <button type="button" data-action="more" data-kind="${kind}" data-tooltip="${t("NPCAUTOPILOT.Economy.More")}">+</button>
+      </span>` : "";
+    const note = (kind === "action") && economy.hasted ? ` <span class="npca-dim">(${t("NPCAUTOPILOT.Economy.Hasted")})</span>` : "";
+    return `<div class="npca-econ-row npca-econ-${kind}"><span class="npca-econ-label">${t(`NPCAUTOPILOT.Economy.${kind}`)}${note}</span>
+      <span class="npca-pips">${pips.join("") || `<span class="npca-dim">—</span>`}</span>${adjust}</div>`;
+  }).join("");
+  const attacks = economy.attacks > 0
+    ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Economy.AttacksLeft", { count: economy.attacks })}</div>` : "";
+  const per = canEdit ? `<details class="npca-per-turn"><summary>${t("NPCAUTOPILOT.Economy.PerTurn")}</summary>
+      ${KINDS.map(kind => `<label>${t(`NPCAUTOPILOT.Economy.${kind}`)}
+        <input type="number" min="0" max="9" step="1" value="${economy.perTurn[kind]}" data-per-turn="${kind}"></label>`).join("")}
+    </details>` : "";
+  return `<div class="npca-economy">${rows}${attacks}${per}</div>`;
 }
 
 /* -------------------------------------------- */

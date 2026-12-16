@@ -77,3 +77,20 @@
 .npca-options .npca-suggestion-head i, .npca-options .npca-suggested .npca-name::after { color: var(--color-border-highlight, #ff6400); }
 .npca-options .npca-suggested .npca-name::after { content: " \2605"; }
 .npca-options .npca-run { width: 100%; margin: 2px 0 4px; }
+
+/* Actions, bonus actions and reactions (Stage 6): pips at the top of the options window. */
+.npca-options .npca-economy { margin: 0 0 6px; padding: 4px 6px; border: 1px solid var(--color-border-light-tertiary, #999); border-radius: 4px; }
+.npca-options .npca-econ-row { display: flex; align-items: center; gap: 6px; min-height: 24px; }
+.npca-options .npca-econ-label { flex: 0 0 110px; }
+.npca-options .npca-pips { display: flex; gap: 3px; flex: 1; }
+.npca-options .npca-pip { width: 22px; height: 22px; line-height: 20px; padding: 0; margin: 0; flex: 0 0 22px; opacity: 0.3; }
+.npca-options .npca-pip.npca-full { opacity: 1; }
+.npca-options .npca-econ-action .npca-pip.npca-full { color: #2e8b3d; }
+.npca-options .npca-econ-bonus .npca-pip.npca-full { color: #c77d0a; }
+.npca-options .npca-econ-reaction .npca-pip.npca-full { color: #6a4fc4; }
+.npca-options .npca-pip.npca-over { color: #b22; opacity: 0.8; }
+.npca-options .npca-adjust { display: flex; gap: 2px; }
+.npca-options .npca-adjust button { width: 22px; height: 22px; line-height: 20px; padding: 0; margin: 0; flex: 0 0 22px; }
+.npca-options .npca-per-turn summary { cursor: pointer; font-size: 0.9em; opacity: 0.8; }
+.npca-options .npca-per-turn label { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; font-size: 0.9em; }
+.npca-options .npca-per-turn input { width: 36px; height: 22px; }

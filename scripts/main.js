@@ -16,6 +16,7 @@ import {
 } from "./turns.js";
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
+import { onPostUseActivity } from "./economy.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -98,6 +99,18 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: false
+  });
+
+  // Action economy (Stage 6): count each creature's actions, bonus actions and reactions in combat. Off by default:
+  // many tables already use another module for this.
+  game.settings.register(MODULE_ID, "trackActions", {
+    name: "NPCAUTOPILOT.Settings.TrackActions.Name",
+    hint: "NPCAUTOPILOT.Settings.TrackActions.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false,
+    onChange: () => PlayerOptions.refresh()
   });
 
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
@@ -300,7 +313,8 @@ Hooks.on("updateToken", tokenDoc => {
 // Screens without the map show the suggested turn the GM's screen shares (player-options.js shareSuggestion).
 Hooks.on("combatTurnChange", () => shareSuggestion());
 Hooks.on("updateCombatant", (combatant, changes) => {
-  if ( foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.suggestion`) ) PlayerOptions.refresh();
+  if ( foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.suggestion`)
+    || foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.economy`) ) PlayerOptions.refresh();
 });
 
 // Combat ended or deleted: let go of the turn in progress.
@@ -322,6 +336,7 @@ Hooks.on("preMoveToken", onPreMoveToken); // The GM's attempt, even one Foundry 
 Hooks.on("moveToken", onMoveToken);
 Hooks.on("pauseGame", onPauseGame);       // Pausing the game pauses an autopilot move under way.
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
+Hooks.on("dnd5e.postUseActivity", onPostUseActivity); // Spend the action, bonus action or reaction it took.
 
 // Save spells: the target's saving throw arriving in chat (from the spell card, a sheet, or a roll request).
 // A legendary creature's failed save: use legendary resistance? (resistance.js; the saves the autopilot is waiting on

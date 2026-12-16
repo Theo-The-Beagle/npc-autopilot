@@ -19,6 +19,7 @@ import { MODULE_ID, FLAGS, t, wait } from "./constants.js";
 import { resistanceCandidate, decideResistance } from "./resistance.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { isDowned } from "./snapshot.js";
+import { trackingOn, combatantForActor, spend } from "./economy.js";
 
 /* -------------------------------------------- */
 /*  The turn in progress                         */
@@ -272,6 +273,9 @@ async function executeMain(state, plan) {
     // Disengage and Dash are actions every creature has, with no item on the sheet: a short chat line says so.
     await announce(tokenDoc, plan.fleeAction === "dash" ? "NPCAUTOPILOT.Chat.Dash" : "NPCAUTOPILOT.Chat.Disengage");
     result.fleeAction = plan.fleeAction;
+    // No item was used, so nothing else counts the action it took (economy.js).
+    const combatant = trackingOn() && combatantForActor(tokenDoc.actor);
+    if ( combatant ) await spend(combatant, "action");
     if ( !state.live ) return stopped();
     await step(state, delay);
   }

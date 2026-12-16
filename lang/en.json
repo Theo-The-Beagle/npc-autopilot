@@ -39,6 +39,18 @@
       "Name": "Toggle NPC Autopilot",
       "Hint": "Turns the autopilot on or off for the scene on screen. Turning it off mid-turn stops at once."
     },
+    "Economy": {
+      "action": "Actions",
+      "bonus": "Bonus actions",
+      "reaction": "Reactions",
+      "Spend": "Mark as used",
+      "Restore": "Give it back",
+      "More": "One more this turn",
+      "Less": "One fewer this turn",
+      "Hasted": "+1 from Haste",
+      "AttacksLeft": "Attack action: {count} more attack(s) without spending another action",
+      "PerTurn": "Per turn"
+    },
     "Settings": {
       "DefaultMode": {
         "Name": "Default mode for hostile tokens",
@@ -90,6 +102,10 @@
       "PCAutopilot": {
         "Name": "Autopilot for player characters",
         "Hint": "For absent players and characters you run yourself. Lets you set a player character's token to Confirm or Auto with the robot button (they're Off until you do), and adds a \"Run this turn\" button to the player options window (GM only). The autopilot then moves the character and rolls its attacks. Players still roll their own saves, and it never takes a turn at 0 HP (death saves stay with the player)."
+      },
+      "TrackActions": {
+        "Name": "Track actions, bonus actions and reactions",
+        "Hint": "Counts what each creature in a combat has used this turn: anything used from the sheet, a chat card or the options window spends its action, bonus action or reaction (an action used outside its own turn spends its reaction). Everything resets at the start of the creature's own turn. The options window shows what's left. Leave this off if another module already does it."
       },
       "Surrender": {
         "Name": "Surrender when cornered",
