@@ -214,9 +214,10 @@ export function listSpells(actor) {
       const units = activity.range?.units;
       const touch = ["touch", "self"].includes(units);
       const range = touch ? null : (Number(activity.range?.value) || null);
+      // Areas count as ranged (a cone of cold isn't a melee attack, even though it starts at the caster).
       const type = activity.type === "attack"
         ? (activity.attack?.type?.value === "melee" ? "melee" : "ranged")
-        : (touch ? "melee" : "ranged");
+        : ((touch && !activity.target?.template?.type) ? "melee" : "ranged");
       // Save spells (Ray of Frost in 2024 is an attack; Sacred Flame, Toll the Dead, Blight are saves): which save,
       // the DC (dnd5e works it out from the caster: activity.save.dc.value), and what a success does ("half" or
       // "none" damage).
