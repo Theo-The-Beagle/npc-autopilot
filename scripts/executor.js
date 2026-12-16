@@ -40,7 +40,7 @@ export class TurnState {
     this.ourMoves = new Set(); // Foundry movement ids of our own moves, so the GM's moves can be told apart.
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
-    this.resumeMove = null; // While Foundry is paused mid-move: the callback that lets the move carry on.
+    this.pausedMove = false; // Set when pausing the game stopped our move part-way (see onPauseGame).
   }
 
   /** The Combat document, looked up fresh each time. */
@@ -93,29 +93,18 @@ export async function step(state, ms=game.settings.get(MODULE_ID, "stepDelay")) 
 
 /**
  * Hook: pauseGame(paused) (Foundry 14, client/game.mjs).
- * Pausing doesn't stop a GM's token from moving, so a move already under way is paused by hand:
- * TokenDocument#pauseMovement() stops it at its next checkpoint (every waypoint of our moves is one) and returns a
- * callback that resumes it. Only the user who started a move can pause it, which is us (the active GM).
+ * When the game pauses, Foundry itself stops every move the pausing client's user started
+ * (Game#togglePause: `game.user.movingTokens.forEach(token => token.stopMovement())`), so our move ends at the
+ * next square. We note that here, and executePlan walks the rest of the route once the game is unpaused.
  */
 export function onPauseGame(paused) {
   const state = runner.state;
-  if ( !state ) return;
-  if ( paused && state.moving && !state.resumeMove ) {
-    try {
-      state.resumeMove = state.tokenDoc.pauseMovement() ?? null; // Null if it's already on its last stretch.
-    } catch ( err ) {
-      console.warn("NPC Autopilot | Couldn't pause the movement.", err);
-    }
-  } else if ( !paused && state.resumeMove ) {
-    const resume = state.resumeMove;
-    state.resumeMove = null;
-    if ( !state.stopped ) resume();
-  }
+  if ( paused && state?.moving ) state.pausedMove = true;
 }
 
 /**
- * Split a route into one waypoint per grid square, so a pause can stop the token at the next square: Foundry only
- * pauses a move at a checkpoint, and a long straight stretch is a single waypoint. Square grids only (our routes
+ * Split a route into one waypoint per grid square, so that when pausing the game stops the move (see onPauseGame)
+ * the token stops on a square of its route rather than at the end of a long straight stretch. Square grids only (our routes
  * there are straight or diagonal steps); on hex and gridless scenes the route is left as it is.
  * @param {TokenDocument} tokenDoc
  * @param {object[]} waypoints   The planned waypoints (top-left x, y).
@@ -207,9 +196,19 @@ export async function executePlan(state, plan) {
       // The extra option [MODULE_ID]: true travels with the update, so our moveToken hook can tell this move
       // apart from the GM dragging the token (see main.js). Every waypoint is a checkpoint, so pausing the game
       // stops the token at the next one (see onPauseGame) instead of letting it walk the whole route.
-      const waypoints = everySquare(tokenDoc, plan.waypoints).map(w => ({ ...w, checkpoint: true }));
-      await tokenDoc.move(waypoints, { [MODULE_ID]: true, showRuler: true });
-      await tokenDoc.object?.movementAnimationPromise; // Let the animation finish before attacking.
+      let waypoints = everySquare(tokenDoc, plan.waypoints).map(w => ({ ...w, checkpoint: true }));
+      while ( waypoints.length ) {
+        state.pausedMove = false;
+        await tokenDoc.move(waypoints, { [MODULE_ID]: true, showRuler: true });
+        await tokenDoc.object?.movementAnimationPromise; // Let the animation finish before attacking.
+        if ( !state.pausedMove ) break;
+        // Pausing the game stopped it part-way. Wait for the unpause, then walk the rest of the route from the
+        // square it stopped on.
+        await waitWhilePaused(state);
+        if ( !state.live ) break;
+        const at = waypoints.findIndex(w => (w.x === tokenDoc.x) && (w.y === tokenDoc.y));
+        waypoints = (at >= 0) ? waypoints.slice(at + 1) : waypoints;
+      }
     } finally {
       state.moving = false;
     }
