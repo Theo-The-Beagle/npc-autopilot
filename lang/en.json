@@ -25,7 +25,10 @@
       "TacticsHint": "Profiles change how it weighs its options. Automatic: Archer if its best attack is ranged, otherwise Brute. Brute charges in; Skirmisher avoids opportunity attacks; Archer and Caster keep their distance; Guardian stays by its allies; Coward keeps well away and flees early.",
       "AppliesToMany": "Applies to all {count} selected NPC tokens.",
       "Save": "Save",
-      "PCHint": "A player character: the autopilot moves it and rolls its attacks for it. Saves and death saves stay with its player."
+      "PCHint": "A player character: the autopilot moves it and rolls its attacks for it. Saves and death saves stay with its player.",
+      "FightToDeath": "Fights to the death",
+      "Surrendered": "Surrendered",
+      "MoraleHint": "Fights to the death: it never flees or surrenders. Surrendered: it has given up, so it takes no turns and no autopilot attacks it; untick to have it fight again."
     },
     "Toggle": {
       "Title": "NPC Autopilot (Ctrl+Alt+N)",
@@ -87,6 +90,10 @@
       "PCAutopilot": {
         "Name": "Autopilot for player characters",
         "Hint": "For absent players and characters you run yourself. Lets you set a player character's token to Confirm or Auto with the robot button (they're Off until you do), and adds a \"Run this turn\" button to the player options window (GM only). The autopilot then moves the character and rolls its attacks. Players still roll their own saves, and it never takes a turn at 0 HP (death saves stay with the player)."
+      },
+      "Surrender": {
+        "Name": "Surrender when cornered",
+        "Hint": "When an NPC (Int 6 or more) wants to flee but can't get away from its enemies, it surrenders instead of fighting on: it takes no more turns and no autopilot attacks it. Untick \"Surrendered\" in its robot dialog to change your mind. Off: it runs as far as it can, as before."
       }
     },
     "Reason": {
@@ -101,7 +108,8 @@
       "FellShort": "It can't hit anyone from where it stands.",
       "CantAct": "It's {condition}, so it can't take actions. This turn is yours (saves, effects, ending the turn).",
       "CharmedUnknown": "It's charmed and the module can't tell by whom, so this turn is yours.",
-      "AllDown": "Every enemy in this fight is down."
+      "AllDown": "Every enemy in this fight is down.",
+      "Surrendered": "It has surrendered. Untick \"Surrendered\" in its robot dialog to have it fight again."
     },
     "Card": {
       "MoveAttack": "Move {distance} {units}, then {attack} at <strong>{target}</strong>.",
@@ -149,7 +157,8 @@
       "MoveHeal": "Move {distance} {units}, then {heal} on <strong>{target}</strong>.",
       "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>.",
       "ExpectHeal": "Expect about {heal} HP back (it heals {average} on average).",
-      "ExpectBonusHeal": "{name} heals {average} on average."
+      "ExpectBonusHeal": "{name} heals {average} on average.",
+      "Surrender": "<strong>Surrenders</strong>: it stops fighting and waits for the party to decide what happens to it."
     },
     "Status": {
       "running": "Playing…",
@@ -196,7 +205,8 @@
       "Lasting": "{area} is up and stays while it concentrates. Roll its damage from the spell's card when a creature enters it or starts its turn there.",
       "Healed": "{name} → {target}: {heal} HP (not applied).",
       "HealApplied": "{name} → {target}: {heal} HP (applied).",
-      "HealOutOfReach": "{name}: {target} was out of reach, so it wasn't used."
+      "HealOutOfReach": "{name}: {target} was out of reach, so it wasn't used.",
+      "Surrendered": "Surrendered."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
@@ -216,7 +226,9 @@
       "AreaNoAllies": "no allies in the area",
       "HealSelf": "it's hurt ({hp}/{max} HP)",
       "HealAlly": "{target} is hurt ({hp}/{max} HP)",
-      "HealDowned": "{target} is down and healing gets them back up"
+      "HealDowned": "{target} is down and healing gets them back up",
+      "FleeMorale": "{down} of the {total} on its side are down and it's hurt ({hp}/{max} HP)",
+      "Cornered": "it can't get away"
     },
     "Note": {
       "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",
@@ -226,7 +238,8 @@
       "Disengage": "{name} takes the Disengage action.",
       "Dash": "{name} takes the Dash action.",
       "Died": "{name} has died.",
-      "MassiveDamage": "{name} has died: the damage was at least their hit point maximum."
+      "MassiveDamage": "{name} has died: the damage was at least their hit point maximum.",
+      "Surrenders": "{name} surrenders."
     },
     "Options": {
       "Title": "Options",

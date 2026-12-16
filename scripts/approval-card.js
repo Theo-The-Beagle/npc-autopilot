@@ -146,6 +146,8 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
     line = t("NPCAUTOPILOT.Card.Flee", { action, distance: plan.moveCost, units });
   } else if ( plan.kind === "move" ) {
     line = t("NPCAUTOPILOT.Card.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) });
+  } else if ( plan.kind === "surrender" ) {
+    line = t("NPCAUTOPILOT.Card.Surrender");
   } else {
     line = t("NPCAUTOPILOT.Card.Nothing");
   }
@@ -307,6 +309,7 @@ function describeResult(result, plan, units) {
   if ( result.disengaged ) parts.push(t("NPCAUTOPILOT.Log.Disengaged", { feature: esc(result.disengaged) }));
   if ( result.fleeAction ) parts.push(t(result.fleeAction === "dash" ? "NPCAUTOPILOT.Log.Dashed" : "NPCAUTOPILOT.Log.DisengagedAction"));
   if ( result.moved ) parts.push(t("NPCAUTOPILOT.Log.Moved", { distance: result.moved, units }));
+  if ( result.surrendered ) parts.push(t("NPCAUTOPILOT.Log.Surrendered"));
   if ( result.area?.lasting ) parts.push(t("NPCAUTOPILOT.Log.Lasting", { area: `<strong>${esc(result.area.name)}</strong>` }));
   for ( const a of result.attacks ?? [] ) {
     if ( !a.attacked ) continue;

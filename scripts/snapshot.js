@@ -6,7 +6,7 @@
  * whether they cast spells or are concentrating), its allies (where they stand) and which grid spaces are occupied
  * (so it doesn't try to end its move on top of someone).
  */
-import { CANNOT_ACT, MODULE_ID } from "./constants.js";
+import { CANNOT_ACT, MODULE_ID, FLAGS, MINDLESS_TYPES } from "./constants.js";
 import { listAttacks } from "./actions.js";
 import { readSelf } from "./conditions.js";
 
@@ -42,16 +42,24 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   speed = Math.max(0, speed - usedMovement);
 
   const hp = actor.system.attributes?.hp ?? {};
+  const int = Number(actor.system.abilities?.int?.value ?? 10);
+  const type = actor.system.details?.type?.value ?? null;
   const self = { tokenDoc, token, actor, speed, name: tokenDoc.name, conditions,
     ac: Number(actor.system.attributes?.ac?.value) || 10,
     hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0,
-    int: Number(actor.system.abilities?.int?.value ?? 10) };
+    int,
+    // Morale (planner.js): mindless creatures and ones the GM set to "Fights to the death" never flee or surrender.
+    mindless: (int <= 5) && MINDLESS_TYPES.includes(type),
+    fearless: !!tokenDoc.getFlag(MODULE_ID, FLAGS.FIGHT_TO_DEATH),
+    npc: actor.type === "npc" && !actor.hasPlayerOwner };
 
   // Everyone else in this combat who is on the same scene and still standing.
   const enemies = [];
   const allies = [];
   const occupied = new Map(); // "i,j" -> {friendly: boolean} for every grid space another creature stands in.
   let enemiesDown = 0;        // Enemies in this fight who are down (so the card can say why there's nothing to do).
+  // Its own side in this fight, itself included, and how many of them are down or have surrendered (group morale).
+  const side = { total: 1, down: 0 };
   const attackDowned = game.settings.get(MODULE_ID, "attackDowned");
   for ( const combatant of combat.combatants ) {
     const other = combatant.token;
@@ -59,6 +67,11 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     // Down: out of the fight, unless the "Attack downed characters" setting is on and it's a character still
     // making death saves (then it stays a target, marked `downed`).
     const downed = attackDowned && isDowned(combatant);
+    const surrendered = !!other.getFlag(MODULE_ID, FLAGS.SURRENDERED);
+    if ( areAllies(tokenDoc, other) ) {
+      side.total++;
+      if ( isDown(combatant) || surrendered ) side.down++;
+    }
     if ( isDown(combatant) && !downed ) {
       if ( areEnemies(tokenDoc, other) ) enemiesDown++;
       // An ally at 0 HP who is still making death saves (a player character, when a friendly NPC is autopiloted):
@@ -69,6 +82,11 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
 
     const friendly = !areEnemies(tokenDoc, other);
     for ( const o of other.getOccupiedGridSpaceOffsets() ) occupied.set(`${o.i},${o.j}`, { friendly });
+    // A creature that surrendered still stands there, but it's out of the fight: not a target, not an ally to heal.
+    if ( surrendered ) {
+      if ( !friendly ) enemiesDown++;
+      continue;
+    }
 
     if ( friendly ) {
       if ( areAllies(tokenDoc, other) ) allies.push(allyEntry(other, false));
@@ -108,7 +126,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     });
   }
 
-  return { self, enemies, allies, enemiesDown, occupied, grid, scene: tokenDoc.parent, combat };
+  return { self, enemies, allies, enemiesDown, side, occupied, grid, scene: tokenDoc.parent, combat };
 }
 
 /* -------------------------------------------- */

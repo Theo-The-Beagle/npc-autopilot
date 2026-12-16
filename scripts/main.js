@@ -77,6 +77,17 @@ Hooks.once("init", () => {
     default: false
   });
 
+  // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
+  // tables never want monsters to surrender.
+  game.settings.register(MODULE_ID, "surrender", {
+    name: "NPCAUTOPILOT.Settings.Surrender.Name",
+    hint: "NPCAUTOPILOT.Settings.Surrender.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
   game.settings.register(MODULE_ID, "attackDowned", {
     name: "NPCAUTOPILOT.Settings.AttackDowned.Name",
     hint: "NPCAUTOPILOT.Settings.AttackDowned.Hint",

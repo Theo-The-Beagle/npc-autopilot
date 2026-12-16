@@ -15,7 +15,7 @@
  * It also keeps track of the turn in progress (TurnState) so the GM can stop it at any moment:
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
  */
-import { MODULE_ID, t, wait } from "./constants.js";
+import { MODULE_ID, FLAGS, t, wait } from "./constants.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { isDowned } from "./snapshot.js";
 
@@ -186,6 +186,16 @@ async function executeMain(state, plan) {
 
   await waitWhilePaused(state);
   if ( !state.live ) return stopped();
+
+  // ---- It gives up (morale, cornered) ------------------------------------------------------------------------------
+  // A chat line for the table, and a token flag: from now on it takes no turns and nobody's autopilot attacks it,
+  // until the GM clears "Surrendered" in its robot dialog.
+  if ( plan.kind === "surrender" ) {
+    await tokenDoc.setFlag(MODULE_ID, FLAGS.SURRENDERED, true);
+    await announce(tokenDoc, "NPCAUTOPILOT.Chat.Surrenders");
+    result.surrendered = true;
+    return result;
+  }
 
   // ---- 0. Stand up, Disengage / Dash ---------------------------------------------------------------------------
   // Prone: standing up costs half its speed (the planner already took that off) and ends the condition.

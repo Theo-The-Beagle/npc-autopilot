@@ -13,8 +13,13 @@ target off, hurt targets (Int 6+) and spellcasters or concentrating enemies (Int
 from opportunity attacks and, for profiles that keep away, from ending where enemies can reach it. The best score is
 the plan; **Next option** on the card shows the next best.
 
-- **Intelligence:** 1–5 goes for the nearest enemy and doesn't reposition or retreat. 6–11 picks the weakest target,
-  avoids opportunity attacks and pulls back when badly hurt. 12+ also goes for casters and concentration.
+- **Intelligence:** 1–5 goes for the nearest enemy and doesn't reposition. 6–11 picks the weakest target, avoids
+  opportunity attacks and pulls back when badly hurt. 12+ also goes for casters and concentration.
+- **Morale:** it pulls back when badly hurt (below its tactics profile's threshold), or when half or more of its side is
+  down and it's at half HP or below. Animals run too; mindless creatures (undead, constructs, oozes and plants with
+  Int 5 or less) and tokens set to **Fights to the death** never do. With **Surrender when cornered** on, an NPC with
+  Int 6+ that can't get away surrenders: it takes no more turns and no autopilot attacks it, until you untick
+  **Surrendered** in its robot dialog.
 - **Tactics profile** (Token HUD robot): Automatic (Archer if its best attack is ranged, otherwise Brute), Brute,
   Skirmisher, Archer, Caster, Guardian or Coward. Profiles only change the weights.
 - **Multiattack** is read from the feature's text, 2014 and 2024 wording alike. If it can't be read, the NPC makes its
@@ -73,6 +78,7 @@ Open or close it any time with the list button in the token controls or **Ctrl+A
 | Player options: suggested turn | Off | Show the autopilot's suggested turn in that window: to the GM only, or to the player too |
 | Autopilot for player characters | Off | Let the GM run a player character's turn (Run this turn, or Confirm/Auto on its token) |
 | Ranged attacks against prone targets: always disadvantage | Off | House rule. Off follows the rules: advantage within 5 ft, disadvantage further away |
+| Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
 
 Critical hits use dnd5e's own rules, so the autopilot crits the same way your players do. To change how crits are

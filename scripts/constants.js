@@ -32,8 +32,16 @@ export const FLAGS = {
   TACTICS: "tactics",
   SCENE_ENABLED: "enabled", // Scene flag: the on/off toggle in the token controls.
   CARD: "card",             // Chat message flag: marks our approval/log cards and holds their state.
-  ACTED_ROUND: "actedRound" // Combatant flag: the round the autopilot last took this combatant's turn in.
+  ACTED_ROUND: "actedRound", // Combatant flag: the round the autopilot last took this combatant's turn in.
+  FIGHT_TO_DEATH: "fightToDeath", // Token flag: never flees or surrenders (the GM's choice in the robot dialog).
+  SURRENDERED: "surrendered"      // Token flag: it gave up. It takes no turns, and nobody's autopilot attacks it.
 };
+
+/**
+ * Creature types that are mindless when their Intelligence is 5 or less: zombies, skeletons, golems, oozes, shambling
+ * plants. They never flee or surrender.
+ */
+export const MINDLESS_TYPES = ["undead", "construct", "ooze", "plant"];
 
 /** Statuses that mean the creature can't act, so the module leaves its turn to the GM. */
 export const CANNOT_ACT = ["dead", "unconscious", "incapacitated", "paralyzed", "petrified", "stunned", "sleeping"];

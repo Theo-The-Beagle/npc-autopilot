@@ -142,6 +142,20 @@ export async function openTokenSettings(tokenDoc) {
   const appliesTo = targets.length > 1
     ? `<p class="hint">${t("NPCAUTOPILOT.Dialog.AppliesToMany", { count: targets.length })}</p>` : "";
 
+  // Morale (NPCs only; player characters never flee or surrender on their own): "Fights to the death", and
+  // "Surrendered", which the autopilot ticks when it gives up and the GM can clear (or tick by hand).
+  const check = (name, flag) => `<input type="checkbox" name="${name}" ${tokenDoc.getFlag(MODULE_ID, flag) ? "checked" : ""}>`;
+  const morale = isPlayerCharacter(tokenDoc.actor) ? "" : `
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.FightToDeath")}</label>
+      ${check("fightToDeath", FLAGS.FIGHT_TO_DEATH)}
+    </div>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Surrendered")}</label>
+      ${check("surrendered", FLAGS.SURRENDERED)}
+    </div>
+    <p class="hint">${t("NPCAUTOPILOT.Dialog.MoraleHint")}</p>`;
+
   const content = `
     <div class="form-group">
       <label>${t("NPCAUTOPILOT.Dialog.Mode")}</label>
@@ -154,6 +168,7 @@ export async function openTokenSettings(tokenDoc) {
       <select name="tactics">${tacticOptions}</select>
     </div>
     <p class="hint">${t("NPCAUTOPILOT.Dialog.TacticsHint")}</p>
+    ${morale}
     ${appliesTo}`;
 
   // DialogV2.input resolves to the form's values, or null if the dialog was closed.
@@ -165,11 +180,18 @@ export async function openTokenSettings(tokenDoc) {
   if ( !data ) return;
 
   // One update per token; flags are written under flags["npc-autopilot"].
-  const updates = targets.map(doc => ({
-    _id: doc.id,
-    [`flags.${MODULE_ID}.${FLAGS.MODE}`]: data.mode,
-    [`flags.${MODULE_ID}.${FLAGS.TACTICS}`]: data.tactics
-  }));
+  const updates = targets.map(doc => {
+    const update = {
+      _id: doc.id,
+      [`flags.${MODULE_ID}.${FLAGS.MODE}`]: data.mode,
+      [`flags.${MODULE_ID}.${FLAGS.TACTICS}`]: data.tactics
+    };
+    if ( morale && !isPlayerCharacter(doc.actor) ) {
+      update[`flags.${MODULE_ID}.${FLAGS.FIGHT_TO_DEATH}`] = !!data.fightToDeath;
+      update[`flags.${MODULE_ID}.${FLAGS.SURRENDERED}`] = !!data.surrendered;
+    }
+    return update;
+  });
   await tokenDoc.parent.updateEmbeddedDocuments("Token", updates);
   if ( canvas.tokens.hud?.rendered ) canvas.tokens.hud.render(); // Refresh so the robot shows its new state.
 }

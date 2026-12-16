@@ -15,8 +15,8 @@
  * is what the card's "Next option" button shows.
  *
  * INTELLIGENCE BANDS (the creature's Int score)
- *   1-5   goes for the nearest enemy, fills each attack with its best attack, never retreats, and hardly cares
- *         about opportunity attacks.
+ *   1-5   goes for the nearest enemy, fills each attack with its best attack and hardly cares about opportunity
+ *         attacks. Animals still run when badly hurt; mindless creatures never do (see MORALE).
  *   6-11  goes for the weakest enemy it can hit, uses Multiattack properly, avoids opportunity attacks
  *         (Disengage with a bonus action if it has one), and pulls back when badly hurt.
  *   12+   as 6-11, plus it focuses spellcasters and enemies holding concentration.
@@ -27,11 +27,18 @@
  * spends (a slot, a potion). Healing that takes a bonus action (Healing Word, Second Wind) is added on top of
  * whatever the turn is, when someone is at half HP or below. Int 1-5 creatures only ever heal themselves.
  *
+ * MORALE (Stage 5)
+ * It pulls back when it's badly hurt (below its tactics profile's threshold), or when half or more of its own side is
+ * down and it's at half HP or below (group morale, NPCs only). Animals and other dim creatures run too; mindless ones
+ * (undead, constructs, oozes and plants with Int 5 or less) and tokens set to "Fights to the death" never do. If it
+ * can't get away from the enemies, an NPC with Int 6+ surrenders instead (world setting "Surrender when cornered",
+ * off by default); otherwise it runs as far as it can, as before. A creature that surrendered takes no more turns.
+ *
  * TACTICS PROFILES only change the weights (see PROFILES below); they never add special rules.
  *
  * The plan is a plain object (no live documents), so it can be stored on the approval card.
  */
-import { TACTICS } from "./constants.js";
+import { TACTICS, MODULE_ID, FLAGS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
@@ -100,6 +107,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     choice: null         // Id of the option chosen ("<enemy id>|<attacks>"), so Play it can replay exactly that.
   };
 
+  // It surrendered on an earlier turn: it does nothing until the GM clears that in the robot dialog.
+  if ( tokenDoc.getFlag(MODULE_ID, FLAGS.SURRENDERED) ) return { ...plan, reason: "NPCAUTOPILOT.Reason.Surrendered" };
+
   const snap = takeSnapshot(tokenDoc, combat, { usedMovement });
   if ( !snap ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NotViewed" };
 
@@ -146,9 +156,11 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   if ( !plan.options.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoRoute" };
   ctx.nearestId = plan.options[0].id;
 
-  // ---- Badly hurt? Pull back (Int 6+, and only if the profile ever retreats) ------------------------------------
-  if ( !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) && shouldFlee(snap, ctx) ) {
-    const flee = planFlee(snap, ctx);
+  // ---- Morale: badly hurt, or its side is losing? Pull back, or give up if it's cornered --------------------------
+  // "Next option" on that card (skipFlee) shows what it would do if it stood and fought.
+  if ( !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) ) {
+    const why = fleeReason(snap, ctx);
+    const flee = why ? planFlee(snap, ctx, why) : null;
     if ( flee ) return done({ ...plan, choice: "flee", hasNext: true }, flee);
   }
 
@@ -641,20 +653,38 @@ function addBonusHeal(plan, snap, ctx, heals) {
 /*  Fleeing                                      */
 /* -------------------------------------------- */
 
-/** Should it pull back this turn? Int 6+, profile allows it, HP at or below the threshold, and an enemy is near. */
-function shouldFlee(snap, ctx) {
-  const { self } = snap;
-  if ( (ctx.band === "low") || !ctx.profile.flee || !self.hpMax ) return false;
-  if ( (self.hp / self.hpMax) > ctx.profile.flee ) return false;
+/**
+ * Should it pull back this turn, and why? Only while an enemy could reach it next turn. Never for mindless creatures
+ * or a token set to "Fights to the death".
+ *  - Badly hurt: HP at or below its tactics profile's threshold (Brute 15%, Archer 25%, Coward 50%; Guardian never).
+ *  - Group morale (NPCs only): half or more of its side in this fight is down or has surrendered, there were at least
+ *    three of them, and it's at half HP or below.
+ * @returns {{key: string, data: object}|null}  The reason, for the card; null to stand and fight.
+ */
+function fleeReason(snap, ctx) {
+  const { self, side } = snap;
+  if ( self.mindless || self.fearless || !self.hpMax ) return null;
   const here = { x: self.tokenDoc.x, y: self.tokenDoc.y };
-  return snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.speed + e.reach));
+  if ( !snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.speed + e.reach)) ) return null;
+  const share = self.hp / self.hpMax;
+  if ( ctx.profile.flee && (share <= ctx.profile.flee) ) {
+    return { key: "NPCAUTOPILOT.Why.Flee", data: { hp: self.hp, max: self.hpMax } };
+  }
+  if ( self.npc && (side.total >= 3) && (side.down * 2 >= side.total) && (share <= 0.5) ) {
+    return { key: "NPCAUTOPILOT.Why.FleeMorale", data: { down: side.down, total: side.total, hp: self.hp, max: self.hpMax } };
+  }
+  return null;
 }
 
 /**
  * Move as far from the enemies as it can. If an enemy is next to it, it Disengages first (bonus action if it has
  * one, else its action); otherwise it Dashes (double move).
+ * Cornered (nowhere it can reach is out of every enemy's reach next turn): an NPC with Int 6+ surrenders instead, if
+ * the world setting "Surrender when cornered" is on. Otherwise it still gets as far away as it can.
+ * @param {object} why   The reason from fleeReason.
+ * @returns {object|null}  A "flee" or "surrender" choice, or null if it can't move at all (it fights on).
  */
-function planFlee(snap, ctx) {
+function planFlee(snap, ctx, why) {
   const { self } = snap;
   const here = { x: self.tokenDoc.x, y: self.tokenDoc.y };
   const threatened = snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.reach));
@@ -665,9 +695,13 @@ function planFlee(snap, ctx) {
     const nearest = Math.min(...snap.enemies.filter(e => !e.downed).map(e => distanceBetween(snap, space.point, e) - e.speed - e.reach));
     if ( !best || (nearest > best.nearest) ) best = { space, nearest };
   }
+  // `nearest` > 0: no enemy can reach that spot next turn (its speed plus its reach).
+  const escapes = !!best && (best.space.cost > 0) && (best.nearest > 0);
+  if ( !escapes && self.npc && (ctx.band !== "low") && game.settings.get(MODULE_ID, "surrender") ) {
+    return { kind: "surrender", why: [why, { key: "NPCAUTOPILOT.Why.Cornered", data: {} }] };
+  }
   if ( !best || (best.space.cost === 0) ) return null;
-  return { kind: "flee", space: best.space, action, disengage: action === "bonus" ? ctx.disengage : null,
-    why: [{ key: "NPCAUTOPILOT.Why.Flee", data: { hp: self.hp, max: self.hpMax } }] };
+  return { kind: "flee", space: best.space, action, disengage: action === "bonus" ? ctx.disengage : null, why: [why] };
 }
 
 /* -------------------------------------------- */
@@ -726,6 +760,10 @@ function movePlan(snap, ctx, approaches, targetId, gmChoice) {
 function finish(plan, choice, snap, ctx) {
   const units = snap.grid.units || "ft";
   if ( choice.kind === "none" && !choice.enemy ) return { ...plan, reason: choice.reason };
+  // Giving up: no move, no attack. The executor marks the token and says so in chat.
+  if ( choice.kind === "surrender" ) {
+    return Object.assign(plan, { kind: "surrender", why: choice.why, waypoints: [], moveCost: 0, reasonData: { units } });
+  }
 
   if ( choice.kind === "move" || (choice.kind === "none") ) {
     const { enemy, approach } = choice;
