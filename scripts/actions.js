@@ -199,6 +199,10 @@ export function listSpells(actor) {
       if ( !activity.damage?.parts?.length ) continue;
       // One creature only for now (area spells come with templates).
       if ( activity.target?.template?.type ) continue;
+      // Only spells aimed at a foe: not "willing creatures" or "self" (Dimension Door's damage is to the caster).
+      if ( ["self", "willing", "ally"].includes(activity.target?.affects?.type) ) continue;
+      // Spells whose damage only happens in special cases, which would look like a big sure hit here.
+      if ( NOT_PLAIN_DAMAGE.has(item.system.identifier) ) continue;
       const units = activity.range?.units;
       const touch = ["touch", "self"].includes(units);
       const range = touch ? null : (Number(activity.range?.value) || null);
@@ -249,6 +253,9 @@ export function listSpells(actor) {
   }
   return out;
 }
+
+/** Spell identifiers whose damage roll isn't the spell's normal effect (Power Word Kill: only above 100 HP). */
+const NOT_PLAIN_DAMAGE = new Set(["power-word-kill", "dimension-door"]);
 
 /** "1st", "2nd", "3rd", "4th"... */
 function ordinal(n) {
