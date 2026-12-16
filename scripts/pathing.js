@@ -62,10 +62,12 @@ export function findApproaches(snap, reach) {
   const passable = o => cellsAt(doc, grid, o).every(c => snap.occupied.get(key(c))?.friendly !== false);
 
   // The search (Dijkstra's algorithm): always expand the cheapest space found so far.
+  // Each entry has `g`, the real cost so far, and `w`, the order it's taken in: g plus a tiny extra for every
+  // diagonal step (see tieBreak), so of two equally short routes it keeps the one with fewer diagonals.
   const queue = new MinQueue();
-  queue.push({ o: start, g: 0 });
+  queue.push({ o: start, g: 0, w: 0 });
   const came = new Map([[startKey, null]]); // Space -> the space we came from.
-  const best = new Map([[startKey, 0]]);    // Space -> cheapest cost found to reach it.
+  const best = new Map([[startKey, 0]]);    // Space -> best `w` found to reach it.
   let explored = 0;
   let capped = false;  // True if the search was cut short, so "not found" may just mean "far away".
   let searched = 0;    // Cost of the last space expanded: every route not found costs at least this much.
@@ -75,7 +77,7 @@ export function findApproaches(snap, reach) {
     if ( explored >= MAX_NODES ) { capped = true; break; }
     const node = queue.pop();
     const k = key(node.o);
-    if ( node.g > best.get(k) ) continue; // An older, more expensive copy of a space we've already done.
+    if ( node.w > best.get(k) ) continue; // An older, more expensive copy of a space we've already done.
     explored++;
     searched = node.g;
 
@@ -93,24 +95,26 @@ export function findApproaches(snap, reach) {
       if ( !passable(next) ) continue;
       const g = node.g + stepCost(grid, node.o, next);
       if ( g > limit ) { capped = true; continue; }
-      if ( g >= (best.get(key(next)) ?? Infinity) ) continue;
+      const w = node.w + stepCost(grid, node.o, next) + tieBreak(grid, node.o, next);
+      if ( w >= (best.get(key(next)) ?? Infinity) ) continue;
       if ( blockedByWall(self.token, doc, grid, node.o, next) ) continue;
-      best.set(key(next), g);
+      best.set(key(next), w);
       came.set(key(next), node.o);
-      queue.push({ o: next, g });
+      queue.push({ o: next, g, w });
     }
   }
 
   for ( const target of targets ) {
     if ( target.goal ) {
       // Walk back from the goal to get the route, start first.
-      const route = [];
+      let route = [];
       for ( let o = target.goal.o; o; o = came.get(key(o)) ) route.unshift(o);
+      route = straighten(grid, route, (a, b) => passable(b) && !blockedByWall(self.token, doc, grid, a, b));
 
       // Cut the route to this turn's speed, then step back until the NPC would stop in a free space.
       let cut = 0;
       for ( let n = 1; n < route.length; n++ ) {
-        if ( best.get(key(route[n])) > self.speed ) break;
+        if ( routeCost(grid, route, n) > self.speed ) break;
         cut = n;
       }
       while ( (cut > 0) && !freeToStop(route[cut]) ) cut--;
@@ -166,14 +170,15 @@ export function reachableSpaces(snap, maxCost=snap.self.speed) {
   const passable = o => cellsAt(doc, grid, o).every(c => snap.occupied.get(key(c))?.friendly !== false);
 
   const queue = new MinQueue();
-  queue.push({ o: start, g: 0 });
+  queue.push({ o: start, g: 0, w: 0 }); // g: real cost; w: order taken in (g + the diagonal tie-break).
   const came = new Map([[key(start), null]]);
   const best = new Map([[key(start), 0]]);
+  const canStep = (a, b) => passable(b) && !blockedByWall(self.token, doc, grid, a, b);
   let explored = 0;
   while ( queue.size && (explored < MAX_NODES) ) {
     const node = queue.pop();
     const k = key(node.o);
-    if ( node.g > best.get(k) ) continue;
+    if ( node.w > best.get(k) ) continue;
     explored++;
     if ( (node.g > 0) && freeToStop(node.o) ) {
       const o = node.o;
@@ -181,8 +186,9 @@ export function reachableSpaces(snap, maxCost=snap.self.speed) {
         point: grid.getTopLeftPoint(o),
         cost: node.g,
         route: () => {
-          const route = [];
+          let route = [];
           for ( let p = o; p; p = came.get(key(p)) ) route.unshift(p);
+          route = straighten(grid, route, canStep);
           return finishWithFoundry(snap, route.map(p => grid.getTopLeftPoint(p)), node.g, () => true, maxCost);
         }
       });
@@ -190,11 +196,12 @@ export function reachableSpaces(snap, maxCost=snap.self.speed) {
     for ( const next of grid.getAdjacentOffsets(node.o) ) {
       if ( !passable(next) ) continue;
       const g = node.g + stepCost(grid, node.o, next);
-      if ( (g > maxCost) || (g >= (best.get(key(next)) ?? Infinity)) ) continue;
+      const w = node.w + stepCost(grid, node.o, next) + tieBreak(grid, node.o, next);
+      if ( (g > maxCost) || (w >= (best.get(key(next)) ?? Infinity)) ) continue;
       if ( blockedByWall(self.token, doc, grid, node.o, next) ) continue;
-      best.set(key(next), g);
+      best.set(key(next), w);
       came.set(key(next), node.o);
-      queue.push({ o: next, g });
+      queue.push({ o: next, g, w });
     }
   }
   return spaces;
@@ -327,6 +334,92 @@ function stepCost(grid, a, b) {
 }
 
 /**
+ * A tiny extra cost for a diagonal step, used only to choose between routes that cost exactly the same (with
+ * 5e's "every diagonal is 5 ft" rule there are often many). It is far smaller than any real difference in cost,
+ * so a diagonal that saves movement still wins; it only stops pointless wobbles like up-right then down-right
+ * instead of right, right.
+ */
+function tieBreak(grid, a, b) {
+  return (grid.isSquare && (a.i !== b.i) && (a.j !== b.j)) ? 0.001 : 0;
+}
+
+/**
+ * Real cost of the first `n` steps of a route.
+ */
+function routeCost(grid, route, n) {
+  let total = 0;
+  for ( let k = 1; k <= n; k++ ) total += stepCost(grid, route[k - 1], route[k]);
+  return total;
+}
+
+/**
+ * Tidy a route that zigzags between two neighbouring directions (right, up-right, right, up-right...) into one
+ * stretch of each (up-right, up-right, right, right), so the NPC walks like a person would. On a square grid the
+ * cost of a route depends only on how many straight and diagonal steps it has (the alternating 5/10 rule counts
+ * diagonals along the whole route), so reordering never changes what it costs. Each tidied stretch is checked for
+ * walls and enemies step by step; if neither order is clear, that stretch is left as it was.
+ * @param {BaseGrid} grid
+ * @param {{i:number,j:number}[]} route   Grid spaces, start first.
+ * @param {(a: object, b: object) => boolean} canStep   Can the NPC step from space a to the next space b?
+ * @returns {{i:number,j:number}[]}
+ */
+function straighten(grid, route, canStep) {
+  if ( !grid.isSquare || (route.length < 3) ) return route;
+  const steps = [];
+  for ( let n = 1; n < route.length; n++ ) {
+    steps.push({ di: route[n].i - route[n - 1].i, dj: route[n].j - route[n - 1].j });
+  }
+  const same = (a, b) => (a.di === b.di) && (a.dj === b.dj);
+  const isDiag = v => (v.di !== 0) && (v.dj !== 0);
+  // Two directions are neighbours if one is straight, the other diagonal, and they share the straight one's axis.
+  const neighbours = (s, d) => !isDiag(s) && isDiag(d) && ((s.di === 0) ? (s.dj === d.dj) : (s.di === d.di));
+
+  const out = [route[0]];
+  let n = 0;
+  while ( n < steps.length ) {
+    // The longest run from step n that uses at most two directions, a straight one and its diagonal neighbour.
+    const first = steps[n];
+    let other = null;
+    let end = n + 1;
+    while ( end < steps.length ) {
+      const v = steps[end];
+      if ( same(v, first) || (other && same(v, other)) ) { end++; continue; }
+      if ( !other && (neighbours(first, v) || neighbours(v, first)) ) { other = v; end++; continue; }
+      break;
+    }
+    let run = steps.slice(n, end);
+    if ( other ) {
+      const diag = isDiag(first) ? first : other;
+      const straight = isDiag(first) ? other : first;
+      const nd = run.filter(v => same(v, diag)).length;
+      const ns = run.length - nd;
+      const orders = [
+        [...Array(nd).fill(diag), ...Array(ns).fill(straight)],
+        [...Array(ns).fill(straight), ...Array(nd).fill(diag)]
+      ];
+      for ( const order of orders ) {
+        let at = out.at(-1);
+        const cells = [];
+        let ok = true;
+        for ( const v of order ) {
+          const next = { i: at.i + v.di, j: at.j + v.dj };
+          if ( !canStep(at, next) ) { ok = false; break; }
+          cells.push(next);
+          at = next;
+        }
+        if ( ok ) { run = order; break; }
+      }
+    }
+    for ( const v of run ) {
+      const at = out.at(-1);
+      out.push({ i: at.i + v.di, j: at.j + v.dj });
+    }
+    n = end;
+  }
+  return out;
+}
+
+/**
  * Would a wall stop the NPC stepping from space `a` to space `b`?
  * Uses Token#checkCollision(destination, {origin, type: "move", mode: "any"}) from Foundry 14, which wants the
  * token's movement origin (its centre) at each position.
@@ -338,7 +431,7 @@ function blockedByWall(token, doc, grid, a, b) {
 }
 
 /**
- * A small priority queue (binary heap) ordered by cost `g`, so the search always takes the cheapest space next
+ * A small priority queue (binary heap) ordered by `w` (cost plus tie-break), so the search always takes the cheapest space next
  * without re-sorting everything each time.
  */
 class MinQueue {
@@ -351,7 +444,7 @@ class MinQueue {
     let n = a.length - 1;
     while ( n > 0 ) {
       const parent = (n - 1) >> 1;
-      if ( a[parent].g <= a[n].g ) break;
+      if ( a[parent].w <= a[n].w ) break;
       [a[parent], a[n]] = [a[n], a[parent]];
       n = parent;
     }
@@ -368,8 +461,8 @@ class MinQueue {
         const l = (2 * n) + 1;
         const r = l + 1;
         let m = n;
-        if ( (l < a.length) && (a[l].g < a[m].g) ) m = l;
-        if ( (r < a.length) && (a[r].g < a[m].g) ) m = r;
+        if ( (l < a.length) && (a[l].w < a[m].w) ) m = l;
+        if ( (r < a.length) && (a[r].w < a[m].w) ) m = r;
         if ( m === n ) break;
         [a[m], a[n]] = [a[n], a[m]];
         n = m;
