@@ -489,16 +489,18 @@ export async function rollRecharges(actor) {
   if ( (game.settings.get("dnd5e", "autoRecharge") ?? "no") !== "no" ) return []; // dnd5e does it already.
   const back = [];
   const isRecharge = uses => (uses?.recovery ?? []).some(r => r.period === "recharge") && (uses.spent > 0);
+  // rollRecharge returns {rolls, updates} (or just the rolls, depending on the dnd5e version): did it come back?
+  const succeeded = result => (Array.isArray(result) ? result : result?.rolls)?.[0]?.isSuccess === true;
   for ( const item of actor.items ) {
     if ( isRecharge(item.system.uses) ) {
       const result = await item.system.uses.rollRecharge({ apply: true });
-      if ( result?.[0]?.isSuccess ) back.push(item.name);
+      if ( succeeded(result) ) back.push(item.name);
     }
     // Some features recharge per activity rather than per item.
     for ( const activity of item.system.activities ?? [] ) {
       if ( !isRecharge(activity.uses) ) continue;
       const result = await activity.uses.rollRecharge({ apply: true });
-      if ( result?.[0]?.isSuccess ) back.push(activity.name || item.name);
+      if ( succeeded(result) ) back.push(activity.name || item.name);
     }
   }
   return back;
