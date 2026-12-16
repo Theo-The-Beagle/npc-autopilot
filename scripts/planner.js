@@ -351,7 +351,10 @@ function bestRoutineAt(snap, ctx, here, enemy) {
     if ( !chosen.length ) continue;
     // Spending a spell slot or a daily use costs something, so a caster saves its big slots for when they count
     // (a bigger slot wins only when the extra damage is worth it, e.g. to finish someone off).
-    const value = chosen.reduce((s, c) => s + c.value - (c.attack.spell?.cost ?? 0), 0);
+    let value = chosen.reduce((s, c) => s + c.value - (c.attack.spell?.cost ?? 0), 0);
+    // Damage past the target's HP is mostly wasted: it counts for a quarter (leftover attacks of a Multiattack can
+    // still switch to someone else once it drops). Spells already count only up to its HP.
+    if ( !enemy.downed && !chosen.some(c => c.attack.spell) ) value -= Math.max(0, expected - enemy.hp) * 0.75;
     // Compare with the bonus for finishing the target included (scoreCandidate adds it), so the way that can drop
     // it this turn wins over one that does a bit more damage on paper but leaves it standing.
     const finishes = (ctx.band !== "low") && !enemy.downed && (expected >= enemy.hp);
@@ -442,7 +445,9 @@ function positionTerms(ctx, here) {
 function scoreArea(snap, ctx, here, a, placed) {
   const cost = a.option.spell?.cost ?? a.option.feature?.cost ?? 0;
   const position = positionTerms(ctx, here);
-  const score = placed.value - cost + position.delta;
+  // A spell placed at a range is weighed like any ranged attack for its tactics; a breath weapon isn't.
+  const weight = a.option.area.fromSelf ? 1 : ctx.profile.ranged;
+  const score = (placed.value * weight) - cost + position.delta;
   return { here, area: a, placed, score, disengage: position.disengage };
 }
 

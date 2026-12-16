@@ -80,16 +80,17 @@ function ftToPx(snap, ft) {
  *   rectangle {x, y, width, height} (top-left corner, not rotated); emanation {box: {x0, y0, x1, y1}, radius}.
  */
 export function insideShape(shape, p) {
-  const EPS = 0.5;
+  // A point exactly on the edge doesn't count (Foundry's testPoint says no), so ask for 1 px inside.
+  const EPS = -1;
   switch ( shape.type ) {
     case "circle":
       return Math.hypot(p.x - shape.x, p.y - shape.y) <= shape.radius + EPS;
     case "cone": {
       const d = Math.hypot(p.x - shape.x, p.y - shape.y);
-      if ( (d < EPS) || (d > shape.radius + EPS) ) return false;
+      if ( (d < 1) || (d > shape.radius + EPS) ) return false;
       const a = Math.toDegrees(Math.atan2(p.y - shape.y, p.x - shape.x));
       const diff = Math.abs(((a - shape.rotation + 540) % 360) - 180);
-      return diff <= (shape.angle / 2) + 0.01;
+      return diff <= (shape.angle / 2) - 0.1;
     }
     case "line": {
       const r = Math.toRadians(shape.rotation);
@@ -178,7 +179,7 @@ export function prepareArea(snap, area, { band, downedValue }) {
     // Damage counts up to its HP (overkill isn't worth more); finishing it off is worth a bit extra. A downed
     // character (only a target with "Attack downed characters" on): a failed death save if any damage lands.
     const worth = e.downed ? downedValue * s.land
-      : Math.min(dmg, Math.max(1, e.hp)) + (((band !== "low") && (dmg >= e.hp)) ? 2 : 0);
+      : Math.min(dmg, Math.max(1, e.hp)) + (((band !== "low") && (dmg >= e.hp)) ? 4 : 0);
     return { id: e.id, name: e.name, points: footprint(e.tokenDoc), worth, damage: Math.min(dmg, e.hp), fail: s.fail,
       enemy: e };
   });
