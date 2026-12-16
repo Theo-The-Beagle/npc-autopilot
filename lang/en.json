@@ -62,7 +62,7 @@
       },
       "RollGMSaves": {
         "Name": "Roll saves for the GM's creatures",
-        "Hint": "When an NPC's save spell targets a creature no player owns (an allied NPC, say), roll its saving throw straight away. Off: wait for you to roll it. Players' saves are never rolled by the module: they always roll their own."
+        "Hint": "When an NPC's save spell targets a creature no player owns (an allied NPC, say), roll its saving throw straight away, digitally. Off (default): the turn waits for you to roll it however you like, manual dice included. Players' saves are never rolled by the module: they always roll their own, and you can roll for an absent player yourself."
       }
     },
     "Reason": {

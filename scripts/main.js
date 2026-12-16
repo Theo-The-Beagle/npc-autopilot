@@ -73,15 +73,16 @@ Hooks.once("init", () => {
     default: false
   });
 
-  // Save spells aimed at a creature no player owns (an allied NPC, say): roll its save straight away. Players'
-  // saves are never rolled by the module, whatever this is set to.
+  // Save spells aimed at a creature no player owns (an allied NPC, say): roll its save straight away. Off by
+  // default: a character whose player isn't logged in has no player owner online, and the GM may want to roll
+  // that save by hand (manual dice) for them. Players' saves are never rolled by the module either way.
   game.settings.register(MODULE_ID, "rollGMSaves", {
     name: "NPCAUTOPILOT.Settings.RollGMSaves.Name",
     hint: "NPCAUTOPILOT.Settings.RollGMSaves.Hint",
     scope: "world",
     config: true,
     type: Boolean,
-    default: true
+    default: false
   });
 
   game.settings.register(MODULE_ID, "digitalDice", {
