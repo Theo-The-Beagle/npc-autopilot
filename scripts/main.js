@@ -10,7 +10,7 @@ import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
 import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import {
-  isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreUseActivity
+  isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
 import { runner, onPostRollConfiguration } from "./executor.js";
 
@@ -154,6 +154,7 @@ Hooks.on("deleteCombat", combat => {
 });
 
 // The GM stepping in during an NPC's turn.
+Hooks.on("preMoveToken", onPreMoveToken); // The GM's attempt, even one Foundry turns down mid-move.
 Hooks.on("moveToken", onMoveToken);
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
 

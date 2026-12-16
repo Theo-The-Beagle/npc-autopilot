@@ -216,15 +216,34 @@ export async function onCardAction(message, action, targetId) {
 export function onMoveToken(tokenDoc, movement, operation, user) {
   const state = runner.state;
   if ( !state || state.stopped || (tokenDoc.id !== state.tokenDoc.id) ) return;
-  // Our own move? It carries our marker in its options; Foundry 14 also gives each move an id, and a later stage of
-  // the same move (after a pause, say) lists the earlier ids in movement.chain. We can't go by user: the autopilot
-  // runs on the GM's own client, so the GM dragging the token mid-move comes from the same user as our move.
+  if ( isOurMove(state, movement, operation) ) return;
+  takeOver(state, "moved");
+}
+
+/**
+ * Hook: preMoveToken(document, movement, operation) (Foundry 14), fired on the client that starts a move.
+ * If the GM grabs the token while our own move is still on its way to the server, Foundry turns the GM's move
+ * down and moveToken never fires for it, so we watch for the attempt here too. Never returns false: we don't
+ * block the GM's move, we just get out of the way.
+ */
+export function onPreMoveToken(tokenDoc, movement, operation) {
+  const state = runner.state;
+  if ( !state || state.stopped || (tokenDoc.id !== state.tokenDoc.id) ) return;
+  if ( isOurMove(state, movement, operation) ) return;
+  takeOver(state, "moved");
+}
+
+/**
+ * Is this move one of ours? Ours carry our marker in their options; Foundry 14 also gives each move an id, and a
+ * later stage of the same move (after a pause, say) lists the earlier ids in movement.chain. We can't go by user:
+ * the autopilot runs on the GM's own client, so the GM dragging the token comes from the same user as our move.
+ */
+function isOurMove(state, movement, operation) {
   if ( operation?.[MODULE_ID] ) {
     if ( movement?.id ) state.ourMoves.add(movement.id);
-    return;
+    return true;
   }
-  if ( movement?.id && (state.ourMoves.has(movement.id) || movement.chain?.some(id => state.ourMoves.has(id))) ) return;
-  takeOver(state, "moved");
+  return !!movement?.id && (state.ourMoves.has(movement.id) || !!movement.chain?.some(id => state.ourMoves.has(id)));
 }
 
 /**
