@@ -78,7 +78,8 @@ export function attackOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
     const item = actor.items.get(a.itemId);
     const activity = item?.system.activities?.get(a.activityId);
     // dnd5e's own labels, as the sheet shows them: "+5", and "1d8 + 3" with the damage type.
-    const toHit = activity?.labels?.toHit ?? (a.toHit >= 0 ? `+${a.toHit}` : `${a.toHit}`);
+    // dnd5e writes a penalty as "- 1"; show it as "-1".
+    const toHit = (activity?.labels?.toHit ?? (a.toHit >= 0 ? `+${a.toHit}` : `${a.toHit}`)).replace(/^([+-])\s+/, "$1");
     const damage = (activity?.labels?.damage ?? []).map(d => {
       const type = CONFIG.DND5E.damageTypes[d.damageType]?.label ?? d.damageType ?? "";
       return `${d.formula}${type ? ` ${type.toLowerCase?.() ?? type}` : ""}`;
