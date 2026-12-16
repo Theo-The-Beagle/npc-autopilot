@@ -199,8 +199,18 @@ export function readMultiattackText(html, items, attacks) {
   s = s.replace(/\b(one|two|three|four|five|six|seven|eight|nine|ten|once|twice|thrice)\b/g, w => String(NUMBERS[w]));
   s = s.replace(/\s+/g, " ");
 
+  // "a bite attack" -> "1 bite attack".
+  s = s.replace(/\ban? (?=⟦)/g, "1 ");
+
+  // Leave out what the autopilot doesn't play (yet): swaps ("can replace one attack with...", "in place of one
+  // longsword attack") and conditions ("or 3 slam attacks if it used hasten", "if it has a shortsword drawn, it can
+  // also..."). It plays the plain routine instead, which is always legal.
+  s = s.replace(/,? or [^.]*?\bif\b[^.]*/g, "");
+  s = s.split(/(?<=\.)\s+/).filter(x => !/\b(in place of|replaces?|instead of|if)\b/.test(x)).join(" ");
+
   // ---- 2. Read the patterns ------------------------------------------------------------------------------------
-  const ID = "⟦(\\w+)⟧";
+  // The SRD sometimes drops the verb ("the tyrannosaurus two attacks: ..."), so "makes" is optional throughout.
+  const IDS = "((?:⟦\\w+⟧ ?(?:,|or|and)? ?)+)"; // One or more attacks: "⟦A⟧", "⟦A⟧ or ⟦B⟧", "⟦A⟧, ⟦B⟧ and ⟦C⟧".
   const idsIn = text => [...text.matchAll(/⟦(\w+)⟧/g)].map(m => m[1]).filter(id => keysFor.has(id));
   const slot = (ids, only=null) => ({ keys: ids.flatMap(id => keysFor.get(id) ?? []), only });
   const repeat = (n, make) => Array.from({ length: n }, make);
@@ -211,38 +221,47 @@ export function readMultiattackText(html, items, attacks) {
     return found;
   };
 
-  // "makes 3 attacks, using ⟦A⟧ or ⟦B⟧ in any combination" -> 3 slots, each A or B.
-  for ( const m of take(/makes (\d+) (?:(melee|ranged) )?attacks?,? (?:using|with) ([^.;|]*?) in any combination/g) ) {
+  // A. "makes 3 attacks, using ⟦A⟧ or ⟦B⟧ in any combination" -> 3 slots, each A or B.
+  for ( const m of take(/(?:makes )?(\d+) (?:(melee|ranged) )?attacks?,? (?:using|with) ([^.;|]*?) in any combination/g) ) {
     const ids = idsIn(m[3]);
     if ( ids.length ) routines.push(repeat(Number(m[1]), () => slot(ids, m[2] ?? null)));
   }
 
-  // "makes 3 attacks: 2 with its ⟦A⟧ and 1 with its ⟦B⟧" -> A, A, B.
-  for ( const m of take(/makes (\d+) (?:(melee|ranged) )?attacks?\s*:([^.|]*)/g) ) {
-    const slots = [];
-    // Each part: "2 with its ⟦A⟧", "1 with its ⟦B⟧ or ⟦C⟧" (either fills that slot).
-    for ( const part of m[3].matchAll(/(\d+) (?:\w+ )?(?:with|using) (?:its |his |her |their )?(?:\w+ )?((?:⟦\w+⟧ ?(?:,|or)? ?)+)/g) ) {
-      const ids = idsIn(part[2]);
-      if ( ids.length ) slots.push(...repeat(Number(part[1]), () => slot(ids, m[2] ?? null)));
+  // B. "makes 3 attacks: 1 with its ⟦A⟧ and 2 with its ⟦B⟧ or 3 with its ⟦C⟧"
+  //    -> two routines, [A, B, B] or [C, C, C]. "1 with its ⟦B⟧ or ⟦C⟧" is one slot that either fills.
+  for ( const m of take(/(?:makes )?(\d+) (?:(melee|ranged) )?attacks?\s*:([^.|]*)/g) ) {
+    for ( const alternative of m[3].split(/,? or (?=\d+ )/) ) {
+      const slots = [];
+      for ( const part of alternative.matchAll(new RegExp(`(\\d+) (?:\\w+ )?(?:with|using) (?:its |his |her |their )?(?:\\w+ )?${IDS}`, "g")) ) {
+        const ids = idsIn(part[2]);
+        if ( ids.length ) slots.push(...repeat(Number(part[1]), () => slot(ids, m[2] ?? null)));
+      }
+      if ( slots.length ) routines.push(slots);
     }
-    if ( slots.length ) routines.push(slots);
   }
 
-  // "makes 2 ranged attacks with its ⟦A⟧" -> A, A (ranged).
-  for ( const m of take(new RegExp(`makes (\\d+) (?:(melee|ranged) )?attacks? (?:with|using) (?:its |his |her |their )?${ID}`, "g")) ) {
-    if ( keysFor.has(m[3]) ) routines.push(repeat(Number(m[1]), () => slot([m[3]], m[2] ?? null)));
+  // C. "makes 2 ranged attacks with its ⟦A⟧" -> A, A (ranged).
+  for ( const m of take(new RegExp(`(?:makes )?(\\d+) (?:(melee|ranged) )?attacks? (?:with|using) (?:its |his |her |their )?${IDS}`, "g")) ) {
+    const ids = idsIn(m[3]);
+    if ( ids.length ) routines.push(repeat(Number(m[1]), () => slot(ids, m[2] ?? null)));
   }
 
-  // "2 ⟦A⟧ attacks", "2 ⟦A⟧ or ⟦B⟧ attacks" (either, not mixed), "2 ⟦A⟧ and ⟦B⟧ attacks" (mixed).
-  for ( const m of take(/(\d+) ((?:⟦\w+⟧ ?(?:,|or|and)? ?)+)(?:(melee|ranged) )?attacks?/g) ) {
-    const ids = idsIn(m[2]);
-    if ( !ids.length ) continue;
-    const n = Number(m[1]);
-    if ( /\bor\b/.test(m[2]) ) for ( const id of ids ) routines.push(repeat(n, () => slot([id], m[3] ?? null)));
-    else routines.push(repeat(n, () => slot(ids, m[3] ?? null)));
+  // D. "2 ⟦A⟧ attacks", "2 ⟦A⟧ or ⟦B⟧ attacks" (all A or all B), "2 ⟦A⟧ and ⟦B⟧ attacks" (mixed),
+  //    "3 ⟦A⟧ attacks and 1 ⟦B⟧ attack" (one routine: A, A, A, B). "... or 2 ⟦B⟧ attacks" starts a new routine.
+  const ONE = `\\d+ ${IDS.replace("(", "(?:")}(?:(?:melee|ranged) )?attacks?`;
+  for ( const chain of take(new RegExp(`${ONE}(?:,? and ${ONE})*`, "g")) ) {
+    const parts = [...chain[0].matchAll(new RegExp(`(\\d+) ${IDS}(?:(melee|ranged) )?attacks?`, "g"))]
+      .map(p => ({ n: Number(p[1]), text: p[2], ids: idsIn(p[2]), only: p[3] ?? null }))
+      .filter(p => p.ids.length);
+    if ( !parts.length ) continue;
+    if ( (parts.length === 1) && /\bor\b/.test(parts[0].text) ) {
+      for ( const id of parts[0].ids ) routines.push(repeat(parts[0].n, () => slot([id], parts[0].only)));
+    } else {
+      routines.push(parts.flatMap(p => repeat(p.n, () => slot(p.ids, p.only))));
+    }
   }
 
-  // Nothing named: "makes 2 melee attacks" / "makes 2 attacks" -> any of its (melee) attacks.
+  // E. Nothing named: "makes 2 melee attacks" / "makes 2 attacks" -> any of its (melee) attacks.
   if ( !routines.length ) {
     for ( const m of take(/makes (\d+) (?:(melee|ranged) )?attacks?/g) ) {
       const fits = attacks.filter(a => !m[2] || (m[2] === "melee" ? a.type === "melee" : (a.type === "ranged" || a.thrown)));
@@ -250,10 +269,10 @@ export function readMultiattackText(html, items, attacks) {
     }
   }
 
-  // "it can also make 1 ⟦A⟧ attack" / "and a ⟦A⟧ attack" -> one more slot on every routine.
-  for ( const m of take(new RegExp(`also (?:make|makes) (?:(\\d+)|an?) ${ID} attacks?`, "g")) ) {
-    if ( !keysFor.has(m[2]) ) continue;
-    for ( const r of routines ) r.push(...repeat(Number(m[1] ?? 1), () => slot([m[2]])));
+  // F. "it can also make 1 ⟦A⟧ attack" -> one more slot on every routine.
+  for ( const m of take(new RegExp(`also (?:make|makes) (\\d+) ${IDS}attacks?`, "g")) ) {
+    const ids = idsIn(m[2]);
+    if ( ids.length ) for ( const r of routines ) r.push(...repeat(Number(m[1]), () => slot(ids)));
   }
 
   return routines.filter(r => r.length && r.every(sl => sl.keys.length));
