@@ -261,22 +261,29 @@ function bestRoutineAt(snap, ctx, here, enemy) {
   let best = null;
   for ( const way of ctx.ways ) {
     const chosen = [];
+    const thrown = new Map(); // item id -> how many it has thrown so far this turn (can't throw more than it has).
     let expected = 0;
     for ( const slot of way.slots ) {
       let pick = null;
       for ( const a of slot.attacks ) {
         const needsSight = !((a.type === "melee") && (distance <= a.reach));
+        const canThrow = (thrown.get(a.itemId) ?? 0) < a.quantity;
         const mode = attackMode(a, distance, { lineOfSight: needsSight ? sight() : true,
-          enemyAdjacent: !!here.enemyAdjacent, only: slot.only });
+          enemyAdjacent: !!here.enemyAdjacent, only: (a.thrown && !canThrow) ? "melee" : slot.only });
         if ( !mode ) continue;
         // Advantage and disadvantage from range, both creatures' conditions, and the target dodging.
         const edge = attackEdge(snap.self.conditions, enemy, distance, { rangedDisadvantage: mode.disadvantage,
           fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
+        if ( a.needsAdvantage && (edge.edge !== 1) ) continue; // Its extra damage only counts with advantage.
         const chance = hitChance(a.toHit, enemy.ac, edge.edge);
         const value = chance * a.avgDamage * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
         if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage };
       }
-      if ( pick ) { chosen.push(pick); expected += pick.damage; }
+      if ( pick ) {
+        chosen.push(pick);
+        expected += pick.damage;
+        if ( pick.mode.mode === "thrown" ) thrown.set(pick.attack.itemId, (thrown.get(pick.attack.itemId) ?? 0) + 1);
+      }
     }
     if ( !chosen.length ) continue;
     const value = chosen.reduce((s, c) => s + c.value, 0);

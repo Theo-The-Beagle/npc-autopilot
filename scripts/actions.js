@@ -34,6 +34,9 @@
  * @property {boolean} thrown      A melee weapon that can also be thrown (javelin, dagger, handaxe).
  * @property {number} toHit        Attack bonus.
  * @property {number} avgDamage    Average damage on a hit.
+ * @property {number} quantity     How many of the weapon it carries (limits how many it can throw).
+ * @property {boolean} needsAdvantage   A version of the attack for when the roll has advantage (2024 Goblins:
+ *                                 "Attack with Advantage", which adds the extra damage). Only used then.
  */
 
 /**
@@ -68,6 +71,8 @@ export function listAttacks(actor) {
         long: range ? Math.max(range, Number(r.long) || 0) : null,
         thrown,
         toHit: Math.round(averageOf(activity.labels?.toHit)),
+        quantity: Number(item.system.quantity ?? 1) || 1,
+        needsAdvantage: /\badvantage\b/i.test(activity.name ?? ""),
         avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0)
       });
     }
