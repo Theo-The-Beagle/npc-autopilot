@@ -551,7 +551,10 @@ export class PlayerOptions extends ApplicationV2 {
 
   /** @override */
   _replaceHTML(result, content) {
+    // The window scrolls when the list is long; keep the player's place when it refreshes (a token moves...).
+    const top = content.scrollTop;
     content.innerHTML = result;
+    content.scrollTop = top;
   }
 
   /**
