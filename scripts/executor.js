@@ -113,6 +113,35 @@ export function onPauseGame(paused) {
   }
 }
 
+/**
+ * Split a route into one waypoint per grid square, so a pause can stop the token at the next square: Foundry only
+ * pauses a move at a checkpoint, and a long straight stretch is a single waypoint. Square grids only (our routes
+ * there are straight or diagonal steps); on hex and gridless scenes the route is left as it is.
+ * @param {TokenDocument} tokenDoc
+ * @param {object[]} waypoints   The planned waypoints (top-left x, y).
+ * @returns {object[]}
+ */
+function everySquare(tokenDoc, waypoints) {
+  const grid = tokenDoc.parent.grid;
+  if ( grid.type !== CONST.GRID_TYPES.SQUARE ) return waypoints;
+  const out = [];
+  let from = { x: tokenDoc.x, y: tokenDoc.y };
+  for ( const w of waypoints ) {
+    const dx = w.x - from.x;
+    const dy = w.y - from.y;
+    const steps = Math.round(Math.max(Math.abs(dx), Math.abs(dy)) / grid.size);
+    const straight = (dx === 0) || (dy === 0) || (Math.abs(dx) === Math.abs(dy));
+    if ( (steps > 1) && straight ) {
+      for ( let i = 1; i < steps; i++ ) {
+        out.push({ ...w, x: Math.round(from.x + (dx * i / steps)), y: Math.round(from.y + (dy * i / steps)) });
+      }
+    }
+    out.push(w);
+    from = w;
+  }
+  return out;
+}
+
 /* -------------------------------------------- */
 /*  Carrying out a plan                          */
 /* -------------------------------------------- */
@@ -178,7 +207,7 @@ export async function executePlan(state, plan) {
       // The extra option [MODULE_ID]: true travels with the update, so our moveToken hook can tell this move
       // apart from the GM dragging the token (see main.js). Every waypoint is a checkpoint, so pausing the game
       // stops the token at the next one (see onPauseGame) instead of letting it walk the whole route.
-      const waypoints = plan.waypoints.map(w => ({ ...w, checkpoint: true }));
+      const waypoints = everySquare(tokenDoc, plan.waypoints).map(w => ({ ...w, checkpoint: true }));
       await tokenDoc.move(waypoints, { [MODULE_ID]: true, showRuler: true });
       await tokenDoc.object?.movementAnimationPromise; // Let the animation finish before attacking.
     } finally {
