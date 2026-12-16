@@ -71,6 +71,10 @@
       "PlayerOptions": {
         "Name": "Player options",
         "Hint": "At the start of a player character's turn, open a window for its owner (and the GM) showing what it can do right now: movement left, attacks and who they can reach, and more. It never rolls for the player and never shows an enemy's AC or HP. Players can also open it from the token controls or with Ctrl+Alt+O."
+      },
+      "ProneRanged": {
+        "Name": "Ranged attacks against prone targets: always disadvantage",
+        "Hint": "House rule. Off (rules as written, 2014 and 2024): an attack against a prone creature has advantage from within 5 ft and disadvantage from further away, ranged or not. On: ranged and thrown attacks against a prone creature always have disadvantage, even from 5 ft. Used for the NPCs' choices and the player options."
       }
     },
     "Reason": {

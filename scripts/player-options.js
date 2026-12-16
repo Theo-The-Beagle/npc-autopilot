@@ -151,7 +151,8 @@ function nameWithEdge(cond, enemy, { ranged=false, longRange=false }={}) {
   const edge = attackEdge(cond.self, { id: enemy.id, actor: enemy.doc.actor, downed: false }, enemy.distance, {
     rangedDisadvantage: ranged && (longRange || cond.enemyAdjacent),
     fearInSight: cond.self.fearInSight,
-    enemySeesInvisible: seesInvisible(enemy.doc.actor)
+    enemySeesInvisible: seesInvisible(enemy.doc.actor),
+    ranged
   });
   if ( edge.autoCrit ) return t("NPCAUTOPILOT.Options.NameAutoCrit", { name: enemy.name });
   if ( edge.edge > 0 ) return t("NPCAUTOPILOT.Options.NameAdv", { name: enemy.name });

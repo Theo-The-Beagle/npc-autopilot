@@ -66,6 +66,17 @@ Hooks.once("init", () => {
 
   // Rules as written, a creature at 0 HP can still be attacked: each hit is a failed death save (two on a critical
   // hit). Many tables would rather monsters leave downed characters alone, so it's off unless the GM turns it on.
+  // House rule: every ranged attack against a prone creature has disadvantage, even from 5 ft (rules as written
+  // give advantage within 5 ft). Used by the NPCs and the player options alike.
+  game.settings.register(MODULE_ID, "proneRangedDisadvantage", {
+    name: "NPCAUTOPILOT.Settings.ProneRanged.Name",
+    hint: "NPCAUTOPILOT.Settings.ProneRanged.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
+  });
+
   game.settings.register(MODULE_ID, "attackDowned", {
     name: "NPCAUTOPILOT.Settings.AttackDowned.Name",
     hint: "NPCAUTOPILOT.Settings.AttackDowned.Hint",

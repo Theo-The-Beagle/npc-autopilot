@@ -109,12 +109,14 @@ export function readSelf(actor, scene) {
  * @param {boolean} context.rangedDisadvantage   Long range, or an enemy next to the attacker (actions.attackMode).
  * @param {boolean} context.fearInSight          A known source of fear is in sight from where it attacks.
  * @param {boolean} context.enemySeesInvisible   The target has truesight or blindsight.
+ * @param {boolean} context.ranged               A ranged or thrown attack (for the prone house rule).
  * @returns {{advantage: boolean, disadvantage: boolean, ours: {advantage: boolean, disadvantage: boolean},
  *            autoCrit: boolean, edge: number, why: string[]}}
  *   `ours` leaves out what dnd5e adds by itself (pass only these into the roll); `edge` is the net result for
  *   estimating odds: 1 advantage, -1 disadvantage, 0 straight roll.
  */
-export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fearInSight=false, enemySeesInvisible=false }={}) {
+export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fearInSight=false, enemySeesInvisible=false,
+  ranged=false }={}) {
   // A character at 0 HP is unconscious by the rules even when dnd5e shows no status for it, and an unconscious
   // creature is also prone (both rule sets), so ranged attacks from beyond 5 ft lose the advantage again.
   const has = s => enemy.actor.statuses.has(s);
@@ -137,7 +139,10 @@ export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fe
 
   giveAdv(["blinded", "paralyzed", "petrified", "restrained", "stunned", "unconscious"].some(target), "target");
   if ( target("prone") ) {
-    if ( distance <= 5 ) giveAdv(true, "target prone");
+    // Rules as written (both versions): advantage within 5 ft, disadvantage further away, for any attack. Some
+    // tables give every ranged attack against a prone target disadvantage; that's the "proneRanged" setting.
+    const houseRule = ranged && game.settings.get("npc-autopilot", "proneRangedDisadvantage");
+    if ( (distance <= 5) && !houseRule ) giveAdv(true, "target prone");
     else giveDis(true, "target prone");
   }
   giveDis(target("dodging"), "target dodging");

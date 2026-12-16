@@ -318,7 +318,7 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         if ( !mode ) continue;
         // Advantage and disadvantage from range, both creatures' conditions, and the target dodging.
         const edge = attackEdge(snap.self.conditions, enemy, distance, { rangedDisadvantage: mode.disadvantage,
-          fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
+          fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor), ranged: mode.mode !== "melee" });
         if ( a.needsAdvantage && (edge.edge !== 1) ) continue; // Its extra damage only counts with advantage.
         // Spells that just deal damage (Magic Missile) always hit, and save spells don't roll to hit, so advantage
         // and disadvantage on attack rolls don't matter to either.
