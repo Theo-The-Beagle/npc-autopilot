@@ -5,7 +5,7 @@
  * differently, and copying a configured token copies its settings.
  */
 import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
-import { listAttacks } from "./actions.js";
+import { listAttacks, listSpells } from "./actions.js";
 
 /* -------------------------------------------- */
 /*  Reading the settings                        */
@@ -56,17 +56,22 @@ export function getTacticsSetting(tokenDoc) {
 }
 
 /**
- * Automatic profile: Archer if its best ranged attack hits at least as hard as its best melee one (Scouts,
- * Goblins with shortbows), otherwise Brute. Thrown weapons count as melee here: a javelin-thrower is a brawler.
+ * Automatic profile: if its best ranged attack or spell hits at least as hard as its best melee one, Caster for a
+ * spellcaster (Mage, Priest) or Archer otherwise (Scouts, Goblins with shortbows); else Brute. Thrown weapons count
+ * as melee here: a javelin-thrower is a brawler.
  * @param {Actor5e} actor
  * @returns {string}
  */
 function guessTactics(actor) {
   if ( !actor ) return TACTICS.BRUTE;
-  const attacks = listAttacks(actor);
+  const attacks = [...listAttacks(actor), ...listSpells(actor)];
   const best = type => Math.max(0, ...attacks.filter(a => a.type === type).map(a => a.avgDamage));
   const ranged = best("ranged");
-  return (ranged > 0) && (ranged >= best("melee")) ? TACTICS.ARCHER : TACTICS.BRUTE;
+  if ( !(ranged > 0) || (ranged < best("melee")) ) return TACTICS.BRUTE;
+  // A spellcaster: it has spells, or (2024 stat blocks) a feature that casts them.
+  const caster = actor.items.some(i => (i.type === "spell")
+    || (i.system.activities ?? []).some(a => a.type === "cast"));
+  return caster ? TACTICS.CASTER : TACTICS.ARCHER;
 }
 
 /* -------------------------------------------- */
