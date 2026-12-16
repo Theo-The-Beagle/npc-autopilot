@@ -89,6 +89,20 @@ this turn, player characters and NPCs alike:
 - Pips at the top of the options window show what's left. Click a pip to fix the count by hand, + and − for one more or
   fewer this turn, and "Per turn" for how many the character usually gets (1 each unless changed).
 
+## Reaction pause
+
+With "Pause for player reactions" set to Attacks (or Attacks and spells), the autopilot stops when a creature the GM
+runs hits a character (after the attack roll, before damage), or is about to cast a spell. The GM gets a card listing
+the characters who can still react and the reactions on their sheets. The player uses their reaction as usual, then the
+GM presses:
+
+- **Continue**: nothing changed.
+- **Blocked**: the attack misses (Shield, a parry), or the spell is countered: it isn't cast and no slot is spent.
+- **Half damage** (attacks): Uncanny Dodge and the like.
+
+It only pauses when some character could react: not down, with a reaction on their sheet, and (with action tracking
+on) their reaction not yet used. Save spells and breath weapons don't pause on the hit: the save decides.
+
 ## Settings (Configure Settings → NPC Autopilot)
 
 | Setting | Default | What it does |
@@ -104,6 +118,7 @@ this turn, player characters and NPCs alike:
 | Ranged attacks against prone targets: always disadvantage | Off | House rule. Off follows the rules: advantage within 5 ft, disadvantage further away |
 | Legendary resistance | Off | On: creatures on Confirm or Auto decide (or ask) whether to use Legendary Resistance on a failed save |
 | Track actions, bonus actions and reactions | Off | Counts what each creature has used this turn and shows pips in the options window |
+| Pause for player reactions | Off | Attacks, or attacks and spells: a GM card before an autopiloted hit or spell lands |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
