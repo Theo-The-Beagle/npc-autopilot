@@ -76,3 +76,4 @@
 .npca-options .npca-suggestion-head { font-weight: bold; margin-bottom: 2px; }
 .npca-options .npca-suggestion-head i, .npca-options .npca-suggested .npca-name::after { color: var(--color-border-highlight, #ff6400); }
 .npca-options .npca-suggested .npca-name::after { content: " \2605"; }
+.npca-options .npca-run { width: 100%; margin: 2px 0 4px; }

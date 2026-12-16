@@ -12,14 +12,22 @@ import { listAttacks, listSpells } from "./actions.js";
 /* -------------------------------------------- */
 
 /**
- * Can the autopilot ever run this token? Only NPC actors that no player owns.
- * (Requirement from the plan: never take a turn for a creature a player owns.)
+ * Can the autopilot ever run this token? NPCs that no player owns; and player characters too, but only when the GM
+ * has switched on "Autopilot for player characters" (off by default), and then only once the GM sets that token to
+ * Confirm or Auto, or presses "Run this turn" in the player options window.
  * @param {TokenDocument} tokenDoc
  * @returns {boolean}
  */
 export function isEligible(tokenDoc) {
   const actor = tokenDoc?.actor;
-  return !!actor && (actor.type === "npc") && !actor.hasPlayerOwner;
+  if ( !actor ) return false;
+  if ( isPlayerCharacter(actor) ) return !!game.settings.get(MODULE_ID, "pcAutopilot");
+  return actor.type === "npc";
+}
+
+/** A player character: a character actor, or anything a player owns (a sidekick, a familiar). */
+export function isPlayerCharacter(actor) {
+  return (actor?.type === "character") || !!actor?.hasPlayerOwner;
 }
 
 /**
@@ -32,6 +40,7 @@ export function getMode(tokenDoc) {
   if ( !isEligible(tokenDoc) ) return MODES.OFF;
   const stored = tokenDoc.getFlag(MODULE_ID, FLAGS.MODE);
   if ( stored ) return stored;
+  if ( isPlayerCharacter(tokenDoc.actor) ) return MODES.OFF; // Never by default: only if the GM sets it.
   const hostile = tokenDoc.disposition === CONST.TOKEN_DISPOSITIONS.HOSTILE;
   return hostile ? game.settings.get(MODULE_ID, "defaultMode") : MODES.OFF;
 }
@@ -139,6 +148,7 @@ export async function openTokenSettings(tokenDoc) {
       <select name="mode">${modeOptions}</select>
     </div>
     <p class="hint">${t("NPCAUTOPILOT.Dialog.ModeHint")}</p>
+    ${isPlayerCharacter(tokenDoc.actor) ? `<p class="hint">${t("NPCAUTOPILOT.Dialog.PCHint")}</p>` : ""}
     <div class="form-group">
       <label>${t("NPCAUTOPILOT.Dialog.Tactics")}</label>
       <select name="tactics">${tacticOptions}</select>

@@ -24,7 +24,8 @@
       "Tactics": "Tactics",
       "TacticsHint": "Profiles change how it weighs its options. Automatic: Archer if its best attack is ranged, otherwise Brute. Brute charges in; Skirmisher avoids opportunity attacks; Archer and Caster keep their distance; Guardian stays by its allies; Coward keeps well away and flees early.",
       "AppliesToMany": "Applies to all {count} selected NPC tokens.",
-      "Save": "Save"
+      "Save": "Save",
+      "PCHint": "A player character: the autopilot moves it and rolls its attacks for it. Saves and death saves stay with its player."
     },
     "Toggle": {
       "Title": "NPC Autopilot (Ctrl+Alt+N)",
@@ -82,6 +83,10 @@
         "Off": "Off",
         "GM": "GM only",
         "All": "GM and the character's player"
+      },
+      "PCAutopilot": {
+        "Name": "Autopilot for player characters",
+        "Hint": "For absent players and characters you run yourself. Lets you set a player character's token to Confirm or Auto with the robot button (they're Off until you do), and adds a \"Run this turn\" button to the player options window (GM only). The autopilot then moves the character and rolls its attacks. Players still roll their own saves, and it never takes a turn at 0 HP (death saves stay with the player)."
       }
     },
     "Reason": {
@@ -360,7 +365,9 @@
         "FellShort": "You can't hit anyone from here.",
         "CharmedUnknown": "You're charmed and the module can't tell by whom, so it won't suggest an attack.",
         "AllDown": "Every enemy in this fight is down."
-      }
+      },
+      "Run": "Run this turn",
+      "RunHint": "GM only: play this turn now, as the autopilot would (it moves, rolls the attacks, and ends the turn)."
     }
   }
 }

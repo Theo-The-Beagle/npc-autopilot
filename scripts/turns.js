@@ -115,6 +115,42 @@ async function startTurn(combat, combatant) {
 }
 
 /**
+ * "Run this turn" in the player options window (GM only): play a player character's turn now, from where it
+ * stands and with the movement it has left, exactly as an NPC in Auto mode: it moves, rolls its attacks, waits for
+ * saves (the targets' owners roll them), posts a log card and ends the turn.
+ * Only with the "Autopilot for player characters" setting on, on that character's own turn, never at 0 HP.
+ * @param {TokenDocument} tokenDoc
+ * @param {number} usedMovement   Feet it has already walked this turn.
+ */
+export async function runPlayerTurn(tokenDoc, usedMovement=0) {
+  if ( !game.user.isActiveGM ) return ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
+  const combat = tokenDoc.combatant?.combat;
+  const combatant = tokenDoc.combatant;
+  if ( !combat?.started || !combatant || (combat.combatant !== combatant) || !isEligible(tokenDoc) ) return;
+  if ( isDown(combatant) ) return;
+
+  // A card already waiting for this turn (the token is set to Confirm) is replaced by this run.
+  const old = runner.state;
+  if ( old && !old.stopped ) {
+    old.stop("handback");
+    const card = old.cardId && game.messages.get(old.cardId)?.getFlag(MODULE_ID, FLAGS.CARD);
+    if ( card?.status === STATUS.PENDING ) await updateCard(old.cardId, { status: STATUS.STALE });
+  }
+  const state = new TurnState(combat, combatant);
+  runner.state = state;
+  await combatant.setFlag(MODULE_ID, FLAGS.ACTED_ROUND, combat.round);
+  try {
+    await waitWhilePaused(state);
+    if ( !state.live ) return;
+    await runAndLog(state, buildPlan(tokenDoc, combat, { usedMovement }), MODES.AUTO, null);
+  } catch ( err ) {
+    console.error("NPC Autopilot | Turn failed", err);
+    ui.notifications.error(t("NPCAUTOPILOT.Error", { name: combatant.name }));
+    state.stop("turn");
+  }
+}
+
+/**
  * Carry out a plan, log it on a card (new or existing), and end the turn if it ran to completion.
  * @param {TurnState} state
  * @param {object} plan

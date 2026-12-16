@@ -18,6 +18,8 @@ import { distanceBetween } from "./planner.js";
 import { readSelf, attackEdge, isModern, seesInvisible } from "./conditions.js";
 import { buildPlan } from "./planner.js";
 import { describeAttacks } from "./approval-card.js";
+import { runPlayerTurn } from "./turns.js";
+import { isEligible } from "./token-config.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -531,7 +533,7 @@ export class PlayerOptions extends ApplicationV2 {
     classes: ["npca-options"],
     window: { title: "NPCAUTOPILOT.Options.Title", icon: "fa-solid fa-list-check", resizable: true },
     position: { width: 380, height: "auto", top: 90, left: 110 },
-    actions: { use: PlayerOptions.#onUse }
+    actions: { use: PlayerOptions.#onUse, runTurn: PlayerOptions.#onRunTurn }
   };
 
   /** The one window on this client. */
@@ -585,8 +587,13 @@ export class PlayerOptions extends ApplicationV2 {
     const cond = conditionState(tokenDoc, enemies);
     const movement = movementLeft(tokenDoc);
     const plan = showsPlan() && !cond.noActions ? suggestTurn(tokenDoc, movement.used) : null;
+    // "Run this turn": the GM, with the PC autopilot setting on, on this character's turn, and it can act.
+    const combat = tokenDoc.combatant?.combat;
+    const canRun = game.user.isGM && isEligible(tokenDoc) && !!combat?.started
+      && (combat.combatant?.tokenId === tokenDoc.id) && !cond.noActions && !isDown(tokenDoc.combatant);
     return {
       plan,
+      canRun,
       suggested: suggestedKeys(plan),
       canUse: tokenDoc.actor.isOwner,
       cond,
@@ -671,9 +678,13 @@ export class PlayerOptions extends ApplicationV2 {
         ${t("NPCAUTOPILOT.PCPlan.Title")}</div><div>${line}</div>${why ? `<div class="npca-dim">${why}</div>` : ""}</div>`;
     }
 
+    const run = context.canRun ? `<button type="button" class="npca-run" data-action="runTurn"
+      data-tooltip="${t("NPCAUTOPILOT.PCPlan.RunHint")}"><i class="fa-solid fa-robot"></i> ${t("NPCAUTOPILOT.PCPlan.Run")}</button>` : "";
+
     return `
       ${conditions}
       ${suggestion}
+      ${run}
       <div class="npca-move"><i class="fa-solid fa-person-walking"></i> ${move}${otherSpeeds}</div>
       ${slots}
       <h3>${t("NPCAUTOPILOT.Options.Attacks")}</h3>
@@ -697,6 +708,16 @@ export class PlayerOptions extends ApplicationV2 {
   /**
    * Click on an option: use it exactly as the sheet would. dnd5e's usage dialog opens (if the activity has one) and
    * the player rolls; nothing is rolled for them.
+   * @this {PlayerOptions}
+   */
+  static async #onRunTurn(event, target) {
+    if ( !this.tokenDoc ) return;
+    target.disabled = true;
+    await runPlayerTurn(this.tokenDoc, movementLeft(this.tokenDoc).used);
+  }
+
+  /**
+   * Click on an option.
    * @this {PlayerOptions}
    */
   static async #onUse(event, target) {

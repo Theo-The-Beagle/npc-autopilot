@@ -109,6 +109,18 @@ Hooks.once("init", () => {
     onChange: on => { if ( !on ) PlayerOptions.current?.close(); }
   });
 
+  // Autopilot for player characters (GM opt-in, off by default): lets the GM set a PC's token to Confirm or Auto
+  // like an NPC, and adds "Run this turn" to the player options window. For absent players and GM-run characters.
+  game.settings.register(MODULE_ID, "pcAutopilot", {
+    name: "NPCAUTOPILOT.Settings.PCAutopilot.Name",
+    hint: "NPCAUTOPILOT.Settings.PCAutopilot.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false,
+    onChange: () => { PlayerOptions.refresh(); if ( canvas.tokens?.hud?.rendered ) canvas.tokens.hud.render(); }
+  });
+
   // Player options: show the turn the NPC planner would take for the character (off, GM only, or everyone).
   game.settings.register(MODULE_ID, "playerPlan", {
     name: "NPCAUTOPILOT.Settings.PlayerPlan.Name",
