@@ -118,7 +118,7 @@ async function startTurn(combat, combatant) {
 async function runAndLog(state, plan, mode, cardId) {
   // Nothing to do. If there's simply no-one to fight, end the turn; otherwise leave it with the GM.
   if ( plan.kind === "none" ) {
-    const endIt = ["NPCAUTOPILOT.Reason.NoEnemies", "NPCAUTOPILOT.Reason.NoRoute", "NPCAUTOPILOT.Reason.OutOfReach"]
+    const endIt = ["NPCAUTOPILOT.Reason.NoEnemies", "NPCAUTOPILOT.Reason.AllDown", "NPCAUTOPILOT.Reason.NoRoute", "NPCAUTOPILOT.Reason.OutOfReach"]
       .includes(plan.reason);
     if ( cardId ) await updateCard(cardId, { plan, status: endIt ? STATUS.NOTHING : STATUS.HANDBACK });
     else if ( game.settings.get(MODULE_ID, "logCards") || !endIt ) {

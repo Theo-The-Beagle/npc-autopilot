@@ -68,7 +68,8 @@
       "NoAttacks": "It has no attack it can use as its action, so this turn is yours (spells come in Stage 3).",
       "FellShort": "It can't hit anyone from where it stands.",
       "CantAct": "It's {condition}, so it can't take actions. This turn is yours (saves, effects, ending the turn).",
-      "CharmedUnknown": "It's charmed and the module can't tell by whom, so this turn is yours."
+      "CharmedUnknown": "It's charmed and the module can't tell by whom, so this turn is yours.",
+      "AllDown": "Every enemy in this fight is down."
     },
     "Card": {
       "MoveAttack": "Move {distance} {units}, then {attack} at <strong>{target}</strong>.",

@@ -108,7 +108,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
 
   const attacks = listAttacks(actor);
   if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
-  if ( !snap.enemies.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoEnemies" };
+  if ( !snap.enemies.length ) {
+    return { ...plan, reason: snap.enemiesDown ? "NPCAUTOPILOT.Reason.AllDown" : "NPCAUTOPILOT.Reason.NoEnemies" };
+  }
 
   const ctx = makeContext(snap, attacks, plan);
   plan.int = snap.self.int;

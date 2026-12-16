@@ -49,10 +49,14 @@ export function takeSnapshot(tokenDoc, combat) {
   const enemies = [];
   const allies = [];
   const occupied = new Map(); // "i,j" -> {friendly: boolean} for every grid space another creature stands in.
+  let enemiesDown = 0;        // Enemies in this fight who are down (so the card can say why there's nothing to do).
   for ( const combatant of combat.combatants ) {
     const other = combatant.token;
     if ( !other || (other === tokenDoc) || (other.parent !== tokenDoc.parent) || !other.actor ) continue;
-    if ( isDown(combatant) ) continue;
+    if ( isDown(combatant) ) {
+      if ( areEnemies(tokenDoc, other) ) enemiesDown++;
+      continue;
+    }
 
     const friendly = !areEnemies(tokenDoc, other);
     for ( const o of other.getOccupiedGridSpaceOffsets() ) occupied.set(`${o.i},${o.j}`, { friendly });
@@ -91,7 +95,7 @@ export function takeSnapshot(tokenDoc, combat) {
     });
   }
 
-  return { self, enemies, allies, occupied, grid, scene: tokenDoc.parent, combat };
+  return { self, enemies, allies, enemiesDown, occupied, grid, scene: tokenDoc.parent, combat };
 }
 
 /* -------------------------------------------- */
