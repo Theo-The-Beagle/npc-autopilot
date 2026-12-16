@@ -206,11 +206,13 @@ export function listSpells(actor) {
         // A spell that doesn't get stronger with a higher slot is only offered at its lowest one.
         if ( slot && (level > baseLevel) && !activity.canScale ) continue;
         const scaling = slot ? Math.max(0, level - baseLevel) : 0;
-        let avg = activity.damage.parts.reduce((sum, part) => {
-          const formula = scaling ? part.scaledFormula?.(scaling) : null;
-          return sum + averageOf(formula ?? part.formula);
-        }, 0);
-        if ( !avg ) avg = (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0);
+        // dnd5e's damage labels already include cantrip scaling (Fire Bolt 2d10 for a 9th-level caster), so use
+        // them at the spell's own level; for an upcast, DamageData#scaledFormula(levels above) adds the extra dice.
+        const labels = activity.labels?.damage ?? [];
+        let avg = scaling
+          ? activity.damage.parts.reduce((sum, part) => sum + averageOf(part.scaledFormula?.(scaling) ?? part.formula), 0)
+          : labels.reduce((sum, d) => sum + averageOf(d.formula), 0);
+        if ( !avg ) avg = activity.damage.parts.reduce((sum, part) => sum + averageOf(part.formula), 0);
         // Magic Missile: dnd5e rolls one dart (1d4 + 1); the spell fires three, plus one per level above 1st.
         const darts = (item.system.identifier === "magic-missile") ? 3 + (level - baseLevel) : 1;
         out.push({
