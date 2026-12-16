@@ -199,6 +199,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     else distinct.delete(id);
   }
   const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
+  // For checking the planner's choices (the console, tests): the top choices and their scores.
+  plan.ranking = ranked.slice(0, 6).map(c => ({ choice: keyOf(c), name: c.area ? c.area.option.name
+    : `${c.enemy.name}: ${c.best.chosen.map(x => x.attack.name).join(", ")}`, score: Math.round(c.score * 10) / 10 }));
 
   if ( ranked.length ) {
     let index = choice ? ranked.findIndex(c => keyOf(c) === choice) : -1;
@@ -473,7 +476,8 @@ function verifyArea(snap, ctx, list) {
     const lost = c.placed.caught.length - caught.length;
     const value = caught.reduce((s, e) => s + e.worth, 0);
     const expected = caught.reduce((s, e) => s + e.damage, 0);
-    const score = c.score - (c.placed.value - value);
+    const weight = c.area.option.area.fromSelf ? 1 : ctx.profile.ranged;
+    const score = c.score - ((c.placed.value - value) * weight);
     return { ...c, placed: { ...c.placed, caught, value, expected }, score, verified: true, lost };
   }
   return null;

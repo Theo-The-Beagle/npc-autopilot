@@ -204,6 +204,9 @@ export function listSpells(actor) {
       // Area spells (Fireball, Cone of Cold) come back with `area` set; the planner places them (areas.js).
       const area = readArea(activity);
       if ( activity.target?.template?.type && (!area || (activity.type === "attack")) ) continue;
+      // Concentration areas (Spirit Guardians, Moonbeam) hurt creatures on later turns, not when cast: they aren't a
+      // one-off attack, so they're left to the GM for now.
+      if ( area && item.system.properties?.has("concentration") ) continue;
       // Only spells aimed at a foe: not "willing creatures" or "self" (Dimension Door's damage is to the caster).
       if ( ["self", "willing", "ally"].includes(activity.target?.affects?.type) ) continue;
       // Spells whose damage only happens in special cases, which would look like a big sure hit here.
