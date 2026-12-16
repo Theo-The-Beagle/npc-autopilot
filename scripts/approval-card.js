@@ -204,7 +204,7 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
   // Waiting for saving throws: who and what, plus the GM's buttons to settle each one without waiting.
   const waitingFor = waiting?.targets ?? (waiting?.target ? [{ id: "", name: waiting.target }] : []);
   const saveButtons = (status === STATUS.WAITING) && waitingFor.length ? waitingFor.map(w => `
-    <div class="npca-buttons npca-save">
+    <div class="npca-buttons npca-save${waitingFor.length > 1 ? " npca-save-multi" : ""}">
       ${waitingFor.length > 1 ? `<span class="npca-save-name">${esc(w.name)}</span>` : ""}
       <button type="button" data-npca="savefailed" data-target-id="${w.id}"><i class="fa-solid fa-xmark"></i>
         ${t("NPCAUTOPILOT.Card.SaveFailed")}</button>

@@ -46,4 +46,5 @@
 
 /* Waiting for several saves (an area): one row of buttons per creature, its name first. */
 .npc-autopilot-card .npca-save { align-items: center; }
-.npc-autopilot-card .npca-save-name { font-weight: bold; flex: 0 0 6em; overflow: hidden; text-overflow: ellipsis; }
+.npc-autopilot-card .npca-save-multi { grid-template-columns: 6em 1fr 1fr; }
+.npc-autopilot-card .npca-save-name { font-weight: bold; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
