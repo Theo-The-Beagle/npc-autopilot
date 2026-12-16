@@ -288,7 +288,9 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         const chance = a.autoHit ? 1 : hitChance(a.toHit, enemy.ac, edge.edge);
         // Against a downed character what counts is failed death saves: one per hit, two on a critical.
         const crit = edge.autoCrit ? 1 : 0.05 * (edge.edge === 1 ? 2 : 1);
-        const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : a.avgDamage;
+        // A spell's damage counts only up to the target's HP: overkill doesn't justify spending a bigger slot.
+        const damageWorth = a.spell ? Math.min(a.avgDamage, Math.max(1, enemy.hp)) : a.avgDamage;
+        const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : damageWorth;
         const value = chance * worth * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
         if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage,
           failures: enemy.downed ? chance * (1 + (Math.min(crit, chance) / Math.max(chance, 0.01))) : 0 };

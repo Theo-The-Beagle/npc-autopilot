@@ -62,17 +62,23 @@ export function listAttacks(actor) {
       // A thrown weapon you've run out of (quantity 0) can still be swung, but not thrown again.
       const thrown = (type === "melee") && modes.includes("thrown") && (Number(item.system.quantity ?? 1) > 0)
         && (Number(r.value) > 0);
-      const range = (type === "ranged") || thrown ? Number(r.value) || Number(activity.range?.value) || null : null;
+      const reach = Number(r.reach) || Number(activity.range?.reach) || 5;
+      // 2024 stat blocks: "Melee or Ranged Attack Roll ... reach 5 ft. or range 120 ft." (the Mage's Arcane Burst) is a
+      // melee attack with a range too, used at range without being thrown.
+      const rangeValue = Number(r.value) || Number(activity.range?.value) || 0;
+      const dual = (type === "melee") && !thrown && (rangeValue > reach);
+      const range = (type === "ranged") || thrown || dual ? rangeValue || null : null;
       attacks.push({
         key: `${item.id}.${activity.id}`,
         itemId: item.id,
         activityId: activity.id,
         name: (!activity.name || (activity.name === item.name)) ? item.name : `${item.name} (${activity.name})`,
         type,
-        reach: type === "melee" ? (Number(r.reach) || Number(activity.range?.reach) || 5) : 0,
+        reach: type === "melee" ? reach : 0,
         range,
         long: range ? Math.max(range, Number(r.long) || 0) : null,
         thrown,
+        dual,
         toHit: Math.round(averageOf(activity.labels?.toHit)),
         quantity: Number(item.system.quantity ?? 1) || 1,
         needsAdvantage: /\badvantage\b/i.test(activity.name ?? ""),
@@ -103,7 +109,7 @@ export function attackMode(attack, distance, { lineOfSight=true, enemyAdjacent=f
   if ( !attack.range || !lineOfSight || (only === "melee") ) return null;
   if ( distance > attack.long ) return null;
   return {
-    mode: attack.type === "ranged" ? "ranged" : "thrown",
+    mode: (attack.type === "ranged") || attack.dual ? "ranged" : "thrown",
     disadvantage: (distance > attack.range) || enemyAdjacent
   };
 }
