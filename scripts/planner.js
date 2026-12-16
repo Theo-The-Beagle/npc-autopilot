@@ -259,6 +259,18 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     else distinct.delete(id);
   }
   const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
+  // Foundry has the last word on movement (walls, terrain, creatures in the way). If it won't let the route reach the
+  // space an option was scored from, that option can't happen: drop it rather than "attack" from too far away.
+  // (Only the top few are checked: each check asks Foundry for a path.)
+  const reaches = c => {
+    if ( !c.here.space.cost ) return true;
+    const end = c.here.space.route().end;
+    return (end.x === c.here.point.x) && (end.y === c.here.point.y);
+  };
+  for ( let i = 0; i < Math.min(ranked.length, 8); ) {
+    if ( reaches(ranked[i]) ) i++;
+    else ranked.splice(i, 1);
+  }
   // For checking the planner's choices (the console, tests): the top choices and their scores.
   plan.ranking = ranked.slice(0, 6).map(c => ({ choice: keyOf(c), name: c.area ? c.area.option.name
     : c.heal ? `${c.heal.name} → ${c.who.name}`

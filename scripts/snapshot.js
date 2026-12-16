@@ -126,6 +126,21 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     });
   }
 
+  // Creatures on the scene that aren't in this fight (a pack of zombies nobody has rolled initiative for) still stand
+  // in the way: Foundry won't let a token walk through a living hostile one, and nobody can stop in their square.
+  // The dead don't block (Foundry lets tokens move onto them).
+  const inCombat = new Set(combat.combatants.map(c => c.tokenId));
+  for ( const other of tokenDoc.parent.tokens ) {
+    if ( (other === tokenDoc) || inCombat.has(other.id) || !other.actor ) continue;
+    const hp = other.actor.system.attributes?.hp;
+    if ( (hp && (hp.value <= 0)) || other.actor.statuses.has("dead") ) continue;
+    const friendly = !areEnemies(tokenDoc, other);
+    for ( const o of other.getOccupiedGridSpaceOffsets() ) {
+      const k = `${o.i},${o.j}`;
+      if ( !occupied.has(k) ) occupied.set(k, { friendly });
+    }
+  }
+
   return { self, enemies, allies, enemiesDown, side, occupied, grid, scene: tokenDoc.parent, combat };
 }
 
