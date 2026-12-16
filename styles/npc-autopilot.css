@@ -72,3 +72,7 @@
 /* Long lists scroll inside the window instead of running off the screen. Resizing the window sets its own height. */
 #npca-player-options { max-height: 85vh; }
 #npca-player-options .window-content { overflow-y: auto; }
+.npca-options .npca-suggestion { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--color-border-highlight, #ff6400); border-radius: 4px; }
+.npca-options .npca-suggestion-head { font-weight: bold; margin-bottom: 2px; }
+.npca-options .npca-suggestion-head i, .npca-options .npca-suggested .npca-name::after { color: var(--color-border-highlight, #ff6400); }
+.npca-options .npca-suggested .npca-name::after { content: " \2605"; }

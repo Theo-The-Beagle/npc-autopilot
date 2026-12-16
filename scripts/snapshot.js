@@ -19,7 +19,7 @@ const NO_MOVEMENT = ["grappled", "restrained", ...CANNOT_ACT];
  * @param {Combat} combat            The combat it is in (only combatants count as enemies).
  * @returns {object|null}            Null if the token isn't on the scene the GM is looking at.
  */
-export function takeSnapshot(tokenDoc, combat) {
+export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   // Pathing and line-of-sight need the token's canvas object, which only exists on the viewed scene.
   const token = tokenDoc.object;
   if ( !token || (tokenDoc.parent !== canvas.scene) ) return null;
@@ -38,6 +38,8 @@ export function takeSnapshot(tokenDoc, combat) {
   conditions.standing = conditions.prone && (speed > 0);
   if ( conditions.standing ) speed -= Math.floor(speed / 2);
   if ( conditions.frightenedBy === null ) speed = 0;
+  // A player character planning part-way through its turn: only the movement it has left.
+  speed = Math.max(0, speed - usedMovement);
 
   const hp = actor.system.attributes?.hp ?? {};
   const self = { tokenDoc, token, actor, speed, name: tokenDoc.name, conditions,

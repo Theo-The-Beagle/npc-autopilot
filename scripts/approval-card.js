@@ -249,7 +249,7 @@ function abilityName(ability) {
 /**
  * "Multiattack: 2× Scimitar, Dagger" or just "Longbow".
  */
-function describeAttacks(plan) {
+export function describeAttacks(plan) {
   const esc = foundry.utils.escapeHTML;
   const groups = [];
   for ( const a of plan.attacks ?? [] ) {

@@ -194,6 +194,10 @@ export function listSpells(actor) {
     const method = item.system.method ?? "spell";
     const needsConcentration = !!item.system.properties?.has("concentration");
     if ( needsConcentration && concentrating ) continue;
+    // A player character's levelled spells cast with slots must be prepared (dnd5e: prepared 1, or 2 = always).
+    // NPC stat blocks don't track preparing, so this only applies to characters.
+    if ( !cast && (actor.type === "character") && (method === "spell") && (baseLevel > 0)
+      && !(Number(item.system.prepared) > 0) ) continue;
 
     // Which levels can it cast this at, and what does each spend?
     const levels = []; // {level, slot}
@@ -601,6 +605,28 @@ export function readMultiattackText(html, items, attacks) {
  * @param {Actor5e} actor
  * @returns {{itemId: string, activityId: string, name: string}|null}
  */
+/**
+ * How many attacks a player character makes with the Attack action: dnd5e's class features "Extra Attack" (2),
+ * "Two Extra Attacks" (3) and "Three Extra Attacks" (4) by their identifiers (2024), and the 2014 Fighter's
+ * "Extra Attack (2)" / "(3)" by name. 1 if it has none.
+ * @param {Actor5e} actor
+ * @returns {number}
+ */
+export function attacksPerAction(actor) {
+  let count = 1;
+  for ( const item of actor.items ) {
+    if ( item.type !== "feat" ) continue;
+    const id = item.system.identifier ?? "";
+    if ( id === "three-extra-attacks" ) count = Math.max(count, 4);
+    else if ( id === "two-extra-attacks" ) count = Math.max(count, 3);
+    else if ( (id === "extra-attack") || /^extra attack\b/i.test(item.name) ) {
+      const n = Number(item.name.match(/\((\d)\)/)?.[1]); // "Extra Attack (2)": two extra attacks.
+      count = Math.max(count, n ? n + 1 : 2);
+    }
+  }
+  return count;
+}
+
 export function findBonusDisengage(actor) {
   for ( const item of actor.items ) {
     const activities = [...(item.system.activities ?? [])].filter(a => a.activation?.type === "bonus");

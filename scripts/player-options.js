@@ -16,6 +16,8 @@ import { listAttacks } from "./actions.js";
 import { areEnemies, canSee, isDown } from "./snapshot.js";
 import { distanceBetween } from "./planner.js";
 import { readSelf, attackEdge, isModern, seesInvisible } from "./conditions.js";
+import { buildPlan } from "./planner.js";
+import { describeAttacks } from "./approval-card.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -369,6 +371,125 @@ export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc), cond=con
 }
 
 /* -------------------------------------------- */
+/*  Suggested turn (the NPC planner, for a PC)   */
+/* -------------------------------------------- */
+
+/**
+ * Should this user see the suggested turn? World setting "playerPlan": "off" (default), "gm" (only the GM sees
+ * it, for running a character for an absent player), or "all" (the character's player too).
+ */
+function showsPlan() {
+  const setting = game.settings.get(MODULE_ID, "playerPlan");
+  return (setting === "all") || ((setting === "gm") && game.user.isGM);
+}
+
+/**
+ * The reasons the planner gives, in the second person. Reasons that would give away an enemy's HP or AC
+ * ("it can likely finish X", "it can kill X") are left out, and so is the expected damage line (it quotes AC).
+ */
+const PC_WHY = {
+  "NPCAUTOPILOT.Why.Nearest": "Nearest",
+  "NPCAUTOPILOT.Why.BestDamage": "BestDamage",
+  "NPCAUTOPILOT.Why.Concentrating": "Concentrating",
+  "NPCAUTOPILOT.Why.Caster": "Caster",
+  "NPCAUTOPILOT.Why.KeepRange": "KeepRange",
+  "NPCAUTOPILOT.Why.Disengage": "Disengage",
+  "NPCAUTOPILOT.Why.Provokes": "Provokes",
+  "NPCAUTOPILOT.Why.Downed": "Downed",
+  "NPCAUTOPILOT.Why.Flee": "Flee",
+  "NPCAUTOPILOT.Why.AreaMany": "AreaMany",
+  "NPCAUTOPILOT.Why.AreaOne": "AreaOne",
+  "NPCAUTOPILOT.Why.AreaNoAllies": "AreaNoAllies"
+};
+
+/**
+ * The best turn the NPC planner can find for this character, from where it stands now with the movement it has
+ * left (so it updates as the player moves). Only on its own turn, in combat, on the scene being viewed.
+ * @param {TokenDocument} tokenDoc
+ * @param {number} usedMovement   Feet already walked this turn.
+ * @returns {object|null}  The plan, plus `bonus`: a bonus action worth taking ({name, why}) or null.
+ */
+export function suggestTurn(tokenDoc, usedMovement) {
+  const combat = tokenDoc.combatant?.combat;
+  if ( !combat?.started || (combat.combatant?.tokenId !== tokenDoc.id) || (tokenDoc.parent !== canvas.scene) ) return null;
+  let plan;
+  try {
+    plan = buildPlan(tokenDoc, combat, { usedMovement });
+  } catch ( err ) {
+    console.warn("NPC Autopilot | Couldn't plan the player character's turn.", err);
+    return null;
+  }
+  // Second Wind (or any bonus-action healing) when it's below half HP and has a use left.
+  const actor = tokenDoc.actor;
+  const hp = actor.system.attributes?.hp ?? {};
+  plan.bonus = null;
+  if ( (hp.max > 0) && (hp.value <= hp.max / 2) ) {
+    for ( const item of actor.items ) {
+      const heal = [...(item.system.activities ?? [])].find(a => (a.type === "heal") && (a.activation?.type === "bonus"));
+      if ( !heal ) continue;
+      const uses = heal.uses?.max ? heal.uses : item.system.uses;
+      if ( uses?.max && !(uses.value > 0) ) continue;
+      plan.bonus = { name: item.name, why: t("NPCAUTOPILOT.PCPlan.WhyHeal", { hp: hp.value, max: hp.max }) };
+      break;
+    }
+  }
+  return plan;
+}
+
+/**
+ * The suggested turn in words, for the window: "Move 15 ft, then 2× Longsword at Zombie 1." plus why.
+ * @returns {{line: string, why: string}}
+ */
+function describeSuggestion(plan) {
+  const esc = foundry.utils.escapeHTML;
+  const units = plan.reasonData?.units ?? "ft";
+  const safe = data => Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, esc(String(v))]));
+  let line;
+  const before = [];
+  if ( plan.standUp ) before.push(t("NPCAUTOPILOT.PCPlan.StandUp"));
+  if ( plan.disengage ) before.push(t("NPCAUTOPILOT.PCPlan.Disengage", { feature: esc(plan.disengage.name) }));
+  if ( plan.kind === "attack" ) {
+    const attack = describeAttacks(plan);
+    const edge = plan.attacks.some(a => a.edge === 1) ? ` (${t("NPCAUTOPILOT.Card.Advantage")})`
+      : (plan.attacks.some(a => a.edge === -1) ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : "");
+    const target = esc(plan.targetName);
+    line = (plan.moveCost ? t("NPCAUTOPILOT.PCPlan.MoveAttack", { distance: plan.moveCost, units, target, attack })
+      : t("NPCAUTOPILOT.PCPlan.Attack", { target, attack })) + edge;
+  } else if ( plan.kind === "area" ) {
+    const a = plan.area;
+    const what = `<strong>${esc(a.name)}</strong>${a.shapeLabel ? ` (${esc(a.shapeLabel)})` : ""}`;
+    const who = esc(a.caught.map(c => c.name).join(", "));
+    line = plan.moveCost ? t("NPCAUTOPILOT.PCPlan.MoveArea", { distance: plan.moveCost, units, area: what, targets: who })
+      : t("NPCAUTOPILOT.PCPlan.Area", { area: what, targets: who });
+  } else if ( plan.kind === "flee" ) {
+    const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
+      : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
+    line = t("NPCAUTOPILOT.PCPlan.Flee", { action, distance: plan.moveCost, units });
+  } else if ( plan.kind === "move" ) {
+    line = t("NPCAUTOPILOT.PCPlan.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) });
+  } else {
+    // Nothing it can usefully do: say why, in the second person where we have the words.
+    const key = plan.reason?.replace("NPCAUTOPILOT.Reason.", "NPCAUTOPILOT.PCPlan.Reason.");
+    line = (key && game.i18n.has(key)) ? t(key, safe(plan.reasonData)) : t("NPCAUTOPILOT.PCPlan.Nothing");
+  }
+  if ( before.length && (plan.kind !== "none") ) line = `${before.join(" ")} ${line}`;
+  if ( plan.bonus ) line += ` ${t("NPCAUTOPILOT.PCPlan.Bonus", { name: esc(plan.bonus.name) })}`;
+
+  const reasons = (plan.why ?? []).filter(w => PC_WHY[w.key]).map(w => t(`NPCAUTOPILOT.PCPlan.Why.${PC_WHY[w.key]}`, safe(w.data)));
+  if ( plan.bonus ) reasons.push(plan.bonus.why);
+  if ( (plan.kind === "move") && plan.reasonData?.target ) reasons.push(t("NPCAUTOPILOT.PCPlan.Why.OutOfReach", safe(plan.reasonData)));
+  return { line, why: reasons.length ? t("NPCAUTOPILOT.Card.Why", { reasons: reasons.join("; ") }) : "" };
+}
+
+/** The items the suggestion uses, to mark them in the lists ("itemId.activityId"). */
+function suggestedKeys(plan) {
+  const keys = new Set();
+  for ( const a of plan?.attacks ?? [] ) keys.add(`${a.itemId}.${a.activityId}`);
+  if ( plan?.area ) keys.add(`${plan.area.itemId}.${plan.area.activityId}`);
+  return keys;
+}
+
+/* -------------------------------------------- */
 /*  Standard actions                             */
 /* -------------------------------------------- */
 
@@ -460,10 +581,14 @@ export class PlayerOptions extends ApplicationV2 {
     if ( !tokenDoc?.actor ) return { empty: true };
     const enemies = visibleEnemies(tokenDoc);
     const cond = conditionState(tokenDoc, enemies);
+    const movement = movementLeft(tokenDoc);
+    const plan = showsPlan() && !cond.noActions ? suggestTurn(tokenDoc, movement.used) : null;
     return {
+      plan,
+      suggested: suggestedKeys(plan),
       canUse: tokenDoc.actor.isOwner,
       cond,
-      movement: movementLeft(tokenDoc),
+      movement,
       attacks: attackOptions(tokenDoc, enemies, cond),
       turn: turnOptions(tokenDoc, enemies, cond),
       standard: standardActions()
@@ -491,7 +616,7 @@ export class PlayerOptions extends ApplicationV2 {
       return `<div class="npca-who npca-dim">${t("NPCAUTOPILOT.Options.NobodyInReach")}</div>`;
     };
     const attacks = context.attacks.length ? context.attacks.map(a => `
-      <li class="npca-option">
+      <li class="npca-option${context.suggested.has(`${a.itemId}.${a.activityId}`) ? " npca-suggested" : ""}">
         <button type="button" data-action="use" data-item-id="${a.itemId}" data-activity-id="${a.activityId}"
           ${canAct ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
           <img src="${esc(a.img ?? "icons/svg/sword.svg")}" alt="">
@@ -510,7 +635,7 @@ export class PlayerOptions extends ApplicationV2 {
         : (o.targets.length ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Options.InRange", { names: esc(o.targets.join(", ")) })}</div>`
           : `<div class="npca-who npca-dim">${t("NPCAUTOPILOT.Options.NobodyInRange")}</div>`);
       return `
-      <li class="npca-option${o.usable ? "" : " npca-spent"}">
+      <li class="npca-option${o.usable ? "" : " npca-spent"}${context.suggested.has(`${o.itemId}.${o.activityId}`) ? " npca-suggested" : ""}">
         <button type="button" data-action="use" data-item-id="${o.itemId}" data-activity-id="${o.activityId}"
           ${canAct && o.usable ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
           <img src="${esc(o.img ?? "icons/svg/book.svg")}" alt="">
@@ -536,8 +661,17 @@ export class PlayerOptions extends ApplicationV2 {
         <span class="npca-std-text">${esc(a.text)}</span>
       </li>`).join("");
 
+    // The suggested turn (if the setting shows it to this user).
+    let suggestion = "";
+    if ( context.plan ) {
+      const { line, why } = describeSuggestion(context.plan);
+      suggestion = `<div class="npca-suggestion"><div class="npca-suggestion-head"><i class="fa-solid fa-star"></i>
+        ${t("NPCAUTOPILOT.PCPlan.Title")}</div><div>${line}</div>${why ? `<div class="npca-dim">${why}</div>` : ""}</div>`;
+    }
+
     return `
       ${conditions}
+      ${suggestion}
       <div class="npca-move"><i class="fa-solid fa-person-walking"></i> ${move}${otherSpeeds}</div>
       ${slots}
       <h3>${t("NPCAUTOPILOT.Options.Attacks")}</h3>

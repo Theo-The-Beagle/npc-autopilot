@@ -109,6 +109,22 @@ Hooks.once("init", () => {
     onChange: on => { if ( !on ) PlayerOptions.current?.close(); }
   });
 
+  // Player options: show the turn the NPC planner would take for the character (off, GM only, or everyone).
+  game.settings.register(MODULE_ID, "playerPlan", {
+    name: "NPCAUTOPILOT.Settings.PlayerPlan.Name",
+    hint: "NPCAUTOPILOT.Settings.PlayerPlan.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: {
+      off: "NPCAUTOPILOT.Settings.PlayerPlan.Off",
+      gm: "NPCAUTOPILOT.Settings.PlayerPlan.GM",
+      all: "NPCAUTOPILOT.Settings.PlayerPlan.All"
+    },
+    default: "off",
+    onChange: () => PlayerOptions.refresh()
+  });
+
   // Roll recharge (Recharge 5-6) at the start of an autopiloted NPC's turn, when dnd5e's own Auto Recharge is off.
   game.settings.register(MODULE_ID, "rollRecharge", {
     name: "NPCAUTOPILOT.Settings.RollRecharge.Name",

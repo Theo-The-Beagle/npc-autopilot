@@ -75,6 +75,13 @@
       "ProneRanged": {
         "Name": "Ranged attacks against prone targets: always disadvantage",
         "Hint": "House rule. Off (rules as written, 2014 and 2024): an attack against a prone creature has advantage from within 5 ft and disadvantage from further away, ranged or not. On: ranged and thrown attacks against a prone creature always have disadvantage, even from 5 ft. Used for the NPCs' choices and the player options."
+      },
+      "PlayerPlan": {
+        "Name": "Player options: suggested turn",
+        "Hint": "Show, at the top of the player options window, the turn NPC Autopilot would take for the character: where to move, what to attack or cast, and why (from where it stands, with the movement it has left). It never mentions an enemy's AC or HP. GM only is handy for running a character whose player isn't here.",
+        "Off": "Off",
+        "GM": "GM only",
+        "All": "GM and the character's player"
       }
     },
     "Reason": {
@@ -315,6 +322,43 @@
       "utilize": {
         "Name": "Utilize",
         "Text": "Use an object that takes an action."
+      }
+    },
+    "PCPlan": {
+      "Title": "Suggested turn",
+      "MoveAttack": "Move {distance} {units}, then {attack} at <strong>{target}</strong>.",
+      "Attack": "{attack} at <strong>{target}</strong>.",
+      "MoveArea": "Move {distance} {units}, then {area} at <strong>{targets}</strong>.",
+      "Area": "{area} at <strong>{targets}</strong>.",
+      "Flee": "<strong>{action}</strong> and pull back {distance} {units}.",
+      "MoveOnly": "Move {distance} {units} towards <strong>{target}</strong> (you can't reach anyone this turn).",
+      "StandUp": "Stand up,",
+      "Disengage": "<strong>{feature}</strong> to Disengage,",
+      "Bonus": "Bonus action: <strong>{name}</strong>.",
+      "Nothing": "Nothing useful to do this turn.",
+      "WhyHeal": "you're at {hp}/{max} HP",
+      "Why": {
+        "Nearest": "{target} is the nearest enemy",
+        "BestDamage": "your best damage this turn, against {target}",
+        "Concentrating": "{target} is concentrating on a spell",
+        "Caster": "{target} casts spells",
+        "KeepRange": "you keep your distance",
+        "Disengage": "{feature} lets you walk away without opportunity attacks",
+        "Provokes": "you'd take an opportunity attack from {names}",
+        "Downed": "{target} is down, and each hit is a failed death save",
+        "Flee": "you're badly hurt ({hp}/{max} HP)",
+        "AreaMany": "it catches {count} enemies ({names})",
+        "AreaOne": "it catches {names}",
+        "AreaNoAllies": "none of your allies are in it",
+        "OutOfReach": "{target} is the nearest enemy, {distance} {units} away by path"
+      },
+      "Reason": {
+        "NoEnemies": "You can't see any enemies.",
+        "NoRoute": "You can't find a way to any enemy you can see.",
+        "NoAttacks": "You have no attack or damaging spell to use as your action.",
+        "FellShort": "You can't hit anyone from here.",
+        "CharmedUnknown": "You're charmed and the module can't tell by whom, so it won't suggest an attack.",
+        "AllDown": "Every enemy in this fight is down."
       }
     }
   }

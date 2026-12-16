@@ -31,7 +31,7 @@ import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
 import { listAttacks, listSpells, listAreaFeatures, parseMultiattack, findBonusDisengage, attackMode, hitChance,
-  saveFailChance } from "./actions.js";
+  saveFailChance, attacksPerAction } from "./actions.js";
 import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
 
@@ -74,7 +74,7 @@ export function intBand(int) {
  * @returns {object}                    The plan (see makePlan for its fields).
  */
 export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false,
-  attacksOnly=false }={}) {
+  attacksOnly=false, usedMovement=0 }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -95,7 +95,7 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     choice: null         // Id of the option chosen ("<enemy id>|<attacks>"), so Play it can replay exactly that.
   };
 
-  const snap = takeSnapshot(tokenDoc, combat);
+  const snap = takeSnapshot(tokenDoc, combat, { usedMovement });
   if ( !snap ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NotViewed" };
 
   const actor = tokenDoc.actor;
@@ -240,9 +240,15 @@ function makeContext(snap, attacks, plan) {
   const hasMultiattack = actor.items.some(i => (i.system.identifier === "multiattack") || /^multiattack\b/i.test(i.name));
   if ( hasMultiattack && !routines.length ) plan.notes.push("NPCAUTOPILOT.Note.MultiattackUnread");
   const byKey = new Map(attacks.map(a => [a.key, a]));
+  // Player characters (and anything with Extra Attack): the Attack action is that many attacks, each with any
+  // weapon (spells don't count: casting is the Magic action).
+  const extra = routines.length ? 1 : attacksPerAction(actor);
+  const weapons = attacks.filter(a => !a.spell && !a.save && !a.autoHit);
   const ways = [
     ...routines.map(r => ({ multiattack: { itemId: r.itemId, activityId: r.activityId, name: r.name },
       slots: r.slots.map(sl => ({ attacks: sl.keys.map(k => byKey.get(k)).filter(Boolean), only: sl.only })) })),
+    ...((extra > 1) && weapons.length ? [{ multiattack: null, extraAttack: extra,
+      slots: Array.from({ length: extra }, () => ({ attacks: weapons, only: null })) }] : []),
     ...attacks.map(a => ({ multiattack: null, slots: [{ attacks: [a], only: null }] }))
   ];
 
@@ -652,6 +658,7 @@ function finish(plan, choice, snap, ctx) {
     targetId: enemy.id, targetName: enemy.name, targetAC: enemy.ac,
     gmChoice: choice.why.some(w => w.key === "NPCAUTOPILOT.Why.GMChoice"),
     multiattack: best.way.multiattack,   // {itemId, activityId, name} or null for a single attack.
+    extraAttack: best.way.extraAttack ?? null, // Extra Attack: how many attacks the Attack action gives.
     attacks: best.chosen.map(c => ({
       itemId: c.attack.itemId, activityId: c.attack.activityId, name: c.attack.name,
       mode: c.mode.mode,
