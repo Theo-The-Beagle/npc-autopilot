@@ -124,9 +124,10 @@ async function startTurn(combat, combatant) {
  */
 export async function runPlayerTurn(tokenDoc, usedMovement=0) {
   if ( !game.user.isActiveGM ) return ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
-  const combat = tokenDoc.combatant?.combat;
-  const combatant = tokenDoc.combatant;
-  if ( !combat?.started || !combatant || (combat.combatant !== combatant) || !isEligible(tokenDoc) ) return;
+  // The combat where it's this token's turn (not just the one the tracker is showing).
+  const combat = game.combats.find(c => c.started && (c.combatant?.tokenId === tokenDoc.id));
+  const combatant = combat?.combatant;
+  if ( !combat || !combatant || !isEligible(tokenDoc) ) return;
   if ( isDown(combatant) ) return;
 
   // A card already waiting for this turn (the token is set to Confirm) is replaced by this run.

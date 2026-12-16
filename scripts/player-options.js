@@ -28,6 +28,29 @@ const { ApplicationV2 } = foundry.applications.api;
 /* -------------------------------------------- */
 
 /**
+ * The combatant for a token, from any started combat on its scene. (TokenDocument#combatant only looks in
+ * game.combat, the combat the combat tracker is showing, and a screen with no map, like Player Pilot's, isn't
+ * showing one.) The active combat wins if there are several.
+ * @param {TokenDocument} tokenDoc
+ * @returns {Combatant|null}
+ */
+export function combatantOf(tokenDoc) {
+  if ( !tokenDoc ) return null;
+  const find = c => c.combatants.find(x => (x.tokenId === tokenDoc.id) && (!x.sceneId || (x.sceneId === tokenDoc.parent?.id)));
+  const combats = game.combats.filter(c => c.started).sort((a, b) => Number(b.active) - Number(a.active));
+  for ( const combat of combats ) {
+    const combatant = find(combat);
+    if ( combatant ) return combatant;
+  }
+  return null;
+}
+
+/** The started combat whose turn it is for a token right now (any scene's), or null. */
+function currentCombatFor(tokenDoc) {
+  return game.combats.find(c => c.started && (c.combatant?.tokenId === tokenDoc?.id)) ?? null;
+}
+
+/**
  * Movement this turn. Foundry 14 records every move a token makes during combat in TokenDocument#movementHistory, each
  * waypoint with the `cost` of getting there (difficult terrain and diagonals counted as on the map), and dnd5e clears
  * that history at the start of each combatant's turn. So what's been walked this turn is the sum of those costs.
@@ -37,7 +60,7 @@ const { ApplicationV2 } = foundry.applications.api;
 export function movementLeft(tokenDoc) {
   const movement = tokenDoc.actor?.system.attributes?.movement ?? {};
   const speed = Number(movement.walk) || 0;
-  const inCombat = !!tokenDoc.combatant?.combat?.started;
+  const inCombat = !!combatantOf(tokenDoc)?.combat?.started;
   const used = inCombat ? (tokenDoc.movementHistory ?? []).reduce((sum, w) => sum + (Number(w.cost) || 0), 0) : 0;
   // Other speeds it has (fly, swim, climb, burrow), shown as they are.
   const other = ["fly", "swim", "climb", "burrow"]
@@ -68,7 +91,7 @@ export function visibleEnemies(tokenDoc) {
   for ( const other of scene.tokens ) {
     if ( (other === tokenDoc) || !other.actor ) continue;
     if ( !areEnemies(tokenDoc, other) ) continue;
-    if ( isDown(other.combatant ?? { actor: other.actor, token: other }) ) continue;
+    if ( isDown(combatantOf(other) ?? { actor: other.actor, token: other }) ) continue;
     if ( drawn ? (!other.object || !canSee(self, other.object)) : !seesWithoutCanvas(tokenDoc, other) ) continue;
     out.push({ id: other.id, doc: other, name: other.name, distance: distanceBetween(snap, { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: other }) });
   }
@@ -446,8 +469,8 @@ const PC_WHY = {
  * @returns {object|null}  The plan, plus `bonus`: a bonus action worth taking ({name, why}) or null.
  */
 export function suggestTurn(tokenDoc, usedMovement) {
-  const combat = tokenDoc.combatant?.combat;
-  if ( !combat?.started || (combat.combatant?.tokenId !== tokenDoc.id) || (tokenDoc.parent !== canvas.scene) ) return null;
+  const combat = currentCombatFor(tokenDoc);
+  if ( !combat || (tokenDoc.parent !== canvas?.scene) ) return null;
   let plan;
   try {
     plan = buildPlan(tokenDoc, combat, { usedMovement });
@@ -526,7 +549,8 @@ function describeSuggestion(plan) {
  */
 export const shareSuggestion = foundry.utils.debounce(async () => {
   if ( !game.user.isActiveGM || (game.settings.get(MODULE_ID, "playerPlan") !== "all") ) return;
-  const combat = game.combat;
+  // Any started combat on the scene on the GM's screen whose turn is a player character's.
+  const combat = game.combats.find(c => c.started && (c.combatant?.token?.parent === canvas.scene)) ?? null;
   const combatant = combat?.combatant;
   const tokenDoc = combatant?.token;
   if ( !combat?.started || !tokenDoc?.actor?.hasPlayerOwner || (tokenDoc.parent !== canvas.scene) ) return;
@@ -544,8 +568,8 @@ export const shareSuggestion = foundry.utils.debounce(async () => {
 
 /** The suggestion the GM's screen shared, if it's for this turn and where the token stands now. */
 function sharedSuggestion(tokenDoc) {
-  const combat = tokenDoc.combatant?.combat;
-  const shared = tokenDoc.combatant?.getFlag(MODULE_ID, "suggestion");
+  const combat = currentCombatFor(tokenDoc);
+  const shared = combat?.combatant?.getFlag(MODULE_ID, "suggestion");
   if ( !shared || !combat || (shared.round !== combat.round) || (shared.turn !== combat.turn) ) return null;
   if ( (shared.x !== tokenDoc.x) || (shared.y !== tokenDoc.y) ) return null; // It moved: the GM's update is on its way.
   return shared;
@@ -657,9 +681,8 @@ export class PlayerOptions extends ApplicationV2 {
     const plan = showsPlan() && !cond.noActions && drawn ? suggestTurn(tokenDoc, movement.used) : null;
     const shared = showsPlan() && !cond.noActions && !drawn ? sharedSuggestion(tokenDoc) : null;
     // "Run this turn": the GM, with the PC autopilot setting on, on this character's turn, and it can act.
-    const combat = tokenDoc.combatant?.combat;
-    const canRun = game.user.isGM && isEligible(tokenDoc) && !!combat?.started
-      && (combat.combatant?.tokenId === tokenDoc.id) && !cond.noActions && !isDown(tokenDoc.combatant);
+    const combat = currentCombatFor(tokenDoc);
+    const canRun = game.user.isGM && isEligible(tokenDoc) && !!combat && !cond.noActions && !isDown(combat.combatant);
     return {
       plan,
       shared,
@@ -840,7 +863,7 @@ export function toggleOptions() {
   const scene = canvas?.scene ?? game.scenes.active;
   const character = game.user.character;
   const own = character ? scene?.tokens.find(d => d.actor === character || (d.actorLink && (d.actorId === character.id))) : null;
-  const turn = game.combat?.combatant?.token;
+  const turn = (game.combat ?? game.combats.find(c => c.started && c.active))?.combatant?.token;
   const tokenDoc = controlled ?? own ?? (showsFor(turn) ? turn : null);
   if ( !tokenDoc ) return ui.notifications.info(t("NPCAUTOPILOT.Options.PickToken"));
   PlayerOptions.show(tokenDoc);
