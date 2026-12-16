@@ -115,8 +115,11 @@ export function readSelf(actor, scene) {
  *   estimating odds: 1 advantage, -1 disadvantage, 0 straight roll.
  */
 export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fearInSight=false, enemySeesInvisible=false }={}) {
-  // A character at 0 HP is unconscious by the rules even when dnd5e shows no status for it.
-  const target = s => enemy.actor.statuses.has(s) || ((s === "unconscious") && !!enemy.downed);
+  // A character at 0 HP is unconscious by the rules even when dnd5e shows no status for it, and an unconscious
+  // creature is also prone (both rule sets), so ranged attacks from beyond 5 ft lose the advantage again.
+  const has = s => enemy.actor.statuses.has(s);
+  const unconscious = has("unconscious") || !!enemy.downed;
+  const target = s => (s === "unconscious") ? unconscious : (has(s) || ((s === "prone") && unconscious));
   const why = [];
   let adv = false;
   let dis = false;
