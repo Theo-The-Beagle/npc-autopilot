@@ -143,7 +143,13 @@
       "UsesRecharge": "Uses its charge (it must recharge before it can use it again).",
       "ShowArea": "Show area",
       "ExpectLasting": "Concentration: the area stays while it concentrates, about {damage} damage a round to the creatures in it now{save}. Nothing is rolled yet: roll its damage from the spell's card when a creature enters the area or starts its turn there.",
-      "LastingSave": " ({ability} save DC {dc})"
+      "LastingSave": " ({ability} save DC {dc})",
+      "Itself": "itself",
+      "Heal": "{heal} on <strong>{target}</strong>.",
+      "MoveHeal": "Move {distance} {units}, then {heal} on <strong>{target}</strong>.",
+      "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>.",
+      "ExpectHeal": "Expect about {heal} HP back (it heals {average} on average).",
+      "ExpectBonusHeal": "{name} heals {average} on average."
     },
     "Status": {
       "running": "Playing…",
@@ -187,7 +193,10 @@
       "Applied": "(applied)",
       "SaveNoAnswer": "No saving throw came in before the turn ended, so no damage was applied: apply it from the damage card if needed.",
       "SaveAuto": " (fails automatically)",
-      "Lasting": "{area} is up and stays while it concentrates. Roll its damage from the spell's card when a creature enters it or starts its turn there."
+      "Lasting": "{area} is up and stays while it concentrates. Roll its damage from the spell's card when a creature enters it or starts its turn there.",
+      "Healed": "{name} → {target}: {heal} HP (not applied).",
+      "HealApplied": "{name} → {target}: {heal} HP (applied).",
+      "HealOutOfReach": "{name}: {target} was out of reach, so it wasn't used."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
@@ -204,7 +213,10 @@
       "Kill": "it can kill {target}",
       "AreaMany": "it catches {count} enemies ({names})",
       "AreaOne": "it catches {names}",
-      "AreaNoAllies": "no allies in the area"
+      "AreaNoAllies": "no allies in the area",
+      "HealSelf": "it's hurt ({hp}/{max} HP)",
+      "HealAlly": "{target} is hurt ({hp}/{max} HP)",
+      "HealDowned": "{target} is down and healing gets them back up"
     },
     "Note": {
       "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",
@@ -339,9 +351,7 @@
       "MoveOnly": "Move {distance} {units} towards <strong>{target}</strong> (you can't reach anyone this turn).",
       "StandUp": "Stand up,",
       "Disengage": "<strong>{feature}</strong> to Disengage,",
-      "Bonus": "Bonus action: <strong>{name}</strong>.",
       "Nothing": "Nothing useful to do this turn.",
-      "WhyHeal": "you're at {hp}/{max} HP",
       "Why": {
         "Nearest": "{target} is the nearest enemy",
         "BestDamage": "your best damage this turn, against {target}",
@@ -356,7 +366,10 @@
         "AreaOne": "it catches {names}",
         "AreaNoAllies": "none of your allies are in it",
         "OutOfReach": "{target} is the nearest enemy, {distance} {units} away by path",
-        "Best": "the best target for what you can do this turn: {target}"
+        "Best": "the best target for what you can do this turn: {target}",
+        "HealSelf": "you're hurt ({hp}/{max} HP)",
+        "HealAlly": "{target} is hurt ({hp}/{max} HP)",
+        "HealDowned": "{target} is down and healing gets them back up"
       },
       "Reason": {
         "NoEnemies": "You can't see any enemies.",
@@ -367,7 +380,11 @@
         "AllDown": "Every enemy in this fight is down."
       },
       "Run": "Run this turn",
-      "RunHint": "GM only: play this turn now, as the autopilot would (it moves, rolls the attacks, and ends the turn)."
+      "RunHint": "GM only: play this turn now, as the autopilot would (it moves, rolls the attacks, and ends the turn).",
+      "Heal": "{heal} on <strong>{target}</strong>.",
+      "MoveHeal": "Move {distance} {units}, then {heal} on <strong>{target}</strong>.",
+      "Yourself": "yourself",
+      "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>."
     }
   }
 }

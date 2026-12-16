@@ -159,7 +159,26 @@ function everySquare(tokenDoc, waypoints) {
  * @returns {Promise<object>}
  */
 export async function executePlan(state, plan) {
-  const result = { moved: 0, attacks: [], stoodUp: false, disengaged: null, fleeAction: null, stopped: null, note: null };
+  const result = await executeMain(state, plan);
+  // ---- Last: a bonus action that heals (Healing Word, Second Wind), if the plan has one -----------------------------
+  if ( plan.bonusHeal && state.live && !result.stopped ) {
+    await step(state);
+    if ( state.live ) {
+      const targetDoc = state.tokenDoc.parent.tokens.get(plan.bonusHeal.targetId);
+      const entry = await useHeal(state, plan.bonusHeal, targetDoc);
+      result.heals = [...(result.heals ?? []), { ...entry, bonus: true }];
+      if ( entry.stopped ) result.stopped = entry.stopped;
+    }
+  }
+  return result;
+}
+
+/**
+ * The plan's movement and its action (executePlan adds the bonus action afterwards).
+ */
+async function executeMain(state, plan) {
+  const result = { moved: 0, attacks: [], heals: [], stoodUp: false, disengaged: null, fleeAction: null, stopped: null,
+    note: null };
   const delay = game.settings.get(MODULE_ID, "stepDelay");
   const tokenDoc = state.tokenDoc;
   const combat = state.combat;
@@ -226,6 +245,13 @@ export async function executePlan(state, plan) {
     await step(state, delay);
   }
   if ( plan.kind === "area" ) return playArea(state, plan, result, delay);
+  if ( plan.kind === "heal" ) {
+    const targetDoc = tokenDoc.parent.tokens.get(plan.targetId);
+    const entry = await useHeal(state, plan.heal, targetDoc);
+    result.heals.push(entry);
+    if ( entry.stopped ) result.stopped = entry.stopped;
+    return result;
+  }
   if ( plan.kind !== "attack" ) return result;
 
   // ---- 2. Re-check from where it actually ended up ----------------------------------------------------------
@@ -422,6 +448,79 @@ async function makeAttack(state, attack, targetDoc, delay) {
 
   await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier, entry, downed);
   return entry;
+}
+
+/* -------------------------------------------- */
+/*  Healing                                      */
+/* -------------------------------------------- */
+
+/**
+ * Heal one creature, the way a GM would click through it: use the activity (posts its card, spends the slot, the
+ * potion or the use), roll the healing, apply it.
+ *  - HealActivity#rollDamage(config, dialog, message) rolls healing (dnd5e marks the message as a healing roll);
+ *  - the rolls' type is "healing" (or "temphp"), and Actor5e#applyDamage takes healing as negative damage, exactly
+ *    as dnd5e's own "Apply healing" button does (ChatMessage5e#applyChatCardDamage).
+ * If the creature is out of reach after all (the route stopped short), it doesn't use anything.
+ * @param {TurnState} state
+ * @param {object} heal         plan.heal or plan.bonusHeal: {itemId, activityId, name, spell, range}.
+ * @param {TokenDocument} targetDoc
+ * @returns {Promise<object>}   {name, targetName, healed, applied, used, note, stopped}
+ */
+async function useHeal(state, heal, targetDoc) {
+  const tokenDoc = state.tokenDoc;
+  const entry = { name: heal.name, targetName: targetDoc?.name ?? "", healed: 0, applied: false, used: false,
+    note: null, stopped: null };
+  const item = tokenDoc.actor.items.get(heal.itemId);
+  const activity = item?.system.activities?.get(heal.activityId);
+  if ( !activity || !targetDoc?.actor ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
+  if ( (targetDoc !== tokenDoc) && heal.range ) {
+    const distance = distanceBetween({ grid: tokenDoc.parent.grid, self: { tokenDoc } }, { x: tokenDoc.x, y: tokenDoc.y },
+      { tokenDoc: targetDoc });
+    if ( distance > heal.range ) return { ...entry, note: "NPCAUTOPILOT.Log.HealOutOfReach" };
+  }
+
+  // Use it: the same options as an attack spell (makeAttack): the slot to spend, no template, and a 2024 stat block
+  // casts through its cast activity.
+  const spell = heal.spell ?? null;
+  const usageConfig = { subsequentActions: false };
+  let useActivity = activity;
+  if ( spell ) {
+    usageConfig.create = { measuredTemplate: false };
+    if ( spell.slot ) usageConfig.spell = { slot: spell.slot };
+    if ( spell.castActivityId ) {
+      useActivity = tokenDoc.actor.items.get(spell.castItemId)?.system.activities?.get(spell.castActivityId);
+      if ( !useActivity ) return { ...entry, note: "NPCAUTOPILOT.Log.Missing" };
+    }
+  }
+  const previousTargets = Array.from(game.user.targets).map(t => t.id);
+  state.executing = true;
+  try {
+    targetDoc.object?.setTarget(true, { releaseOthers: true });
+    const usage = await useQuietly(state, useActivity, usageConfig);
+    if ( !usage ) return { ...entry, note: "NPCAUTOPILOT.Log.UseFailed" };
+    entry.used = true;
+    if ( !state.live ) return { ...entry, stopped: state.stopReason ?? "turn" };
+    await step(state);
+
+    const linked = { data: { system: { origin: usage.message?.id } } };
+    const config = spell?.scaling ? { scaling: spell.scaling } : {};
+    const rolls = await activity.rollDamage(config, { configure: false }, linked);
+    if ( !rolls?.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
+    const damages = dnd5e.dice.aggregateDamageRolls(rolls, { respectProperties: true }).map(r => ({
+      value: Math.max(0, r.total) * (r.options.type in CONFIG.DND5E.healingTypes ? -1 : 1),
+      type: r.options.type,
+      properties: new Set(r.options.properties ?? [])
+    }));
+    entry.healed = damages.reduce((sum, d) => sum + Math.max(0, -d.value), 0);
+    if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
+      await targetDoc.actor.applyDamage(damages, { isDelta: true, originatingMessage: rolls[0].parent ?? null });
+      entry.applied = true;
+    }
+    return entry;
+  } finally {
+    state.executing = false;
+    canvas.tokens?.setTargets(previousTargets, { mode: "replace" });
+  }
 }
 
 /** Put a save's outcome on a log entry. */

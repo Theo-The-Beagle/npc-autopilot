@@ -19,8 +19,13 @@
  *         about opportunity attacks.
  *   6-11  goes for the weakest enemy it can hit, uses Multiattack properly, avoids opportunity attacks
  *         (Disengage with a bonus action if it has one), and pulls back when badly hurt.
- *   12+   as 6-11, plus it focuses spellcasters and enemies holding concentration. (Area spells and healing
- *         allies come with spells, in Stage 3.)
+ *   12+   as 6-11, plus it focuses spellcasters and enemies holding concentration.
+ *
+ * HEALING (Stage 5)
+ * Healing it can use as its action (Cure Wounds, a potion) is scored next to the attacks: the hit points it would
+ * restore, counted only up to what's missing and worth more the closer the creature is to dropping, less what it
+ * spends (a slot, a potion). Healing that takes a bonus action (Healing Word, Second Wind) is added on top of
+ * whatever the turn is, when someone is at half HP or below. Int 1-5 creatures only ever heal themselves.
  *
  * TACTICS PROFILES only change the weights (see PROFILES below); they never add special rules.
  *
@@ -30,7 +35,7 @@ import { TACTICS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, listSpells, listAreaFeatures, parseMultiattack, findBonusDisengage, attackMode, hitChance,
+import { listAttacks, listSpells, listAreaFeatures, listHeals, parseMultiattack, findBonusDisengage, attackMode, hitChance,
   saveFailChance, attacksPerAction } from "./actions.js";
 import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
@@ -112,7 +117,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   // Weapons and natural attacks, spells it can cast right now (one entry per slot level it could use), and area
   // features like a breath weapon. Areas (Fireball, a cone of fire) are placed separately from the rest.
   const everything = [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
-  if ( !everything.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
+  // Healing (actions.js listHeals): none while re-checking an attack mid-turn.
+  const heals = attacksOnly ? [] : listHeals(actor);
+  if ( !everything.length && !heals.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
   const attacks = everything.filter(a => !a.area);
   // attacksOnly: re-checking a single-target plan mid-turn (executor), which mustn't turn into an area spell.
   const areas = attacksOnly ? [] : everything.filter(a => a.area);
@@ -123,6 +130,8 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   const ctx = makeContext(snap, attacks, plan);
   plan.int = snap.self.int;
   plan.band = ctx.band;
+  // Every finished plan gets the chance of a bonus-action heal on top (addBonusHeal).
+  const done = (p, choiceMade) => addBonusHeal(finish(p, choiceMade, snap, ctx), snap, ctx, heals);
 
   // Routes to every enemy (by the path it would really walk), for "nearest" and for the Change target list.
   const approaches = findApproaches(snap, ctx.closeReach);
@@ -140,7 +149,7 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   // ---- Badly hurt? Pull back (Int 6+, and only if the profile ever retreats) ------------------------------------
   if ( !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) && shouldFlee(snap, ctx) ) {
     const flee = planFlee(snap, ctx);
-    if ( flee ) return finish({ ...plan, choice: "flee", hasNext: true }, flee, snap, ctx);
+    if ( flee ) return done({ ...plan, choice: "flee", hasNext: true }, flee);
   }
 
   // ---- Score every (space, target, way of attacking) --------------------------------------------------------------
@@ -166,6 +175,9 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     a.points = a.option.area.fromSelf ? null : pointCandidates(snap, a.prepared, { band: ctx.band, required });
   }
 
+  // Healing as its action: not when the GM picked a target to attack (Change target).
+  const actionHeals = targetId ? [] : heals.filter(h => h.activation === "action");
+
   const candidates = [];
   const spaceInfos = [];
   for ( const space of spaces ) {
@@ -180,11 +192,16 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
       const placed = bestAreaAt(snap, a.prepared, here, { band: ctx.band, required, points: a.points });
       if ( placed ) candidates.push(scoreArea(snap, ctx, here, a, placed));
     }
+    for ( const h of actionHeals ) {
+      const healed = bestHealAt(snap, ctx, here, h);
+      if ( healed ) candidates.push(healed);
+    }
   }
 
   // Keep the best space for each distinct choice (target + way of attacking, or which area), then rank them. Areas
   // are checked again with Foundry's own shape and walls before one is offered (verifyArea).
-  const keyOf = c => c.area ? `area|${c.area.option.key}` : `${c.enemy.id}|${c.best.label}`;
+  const keyOf = c => c.area ? `area|${c.area.option.key}` : c.heal ? `heal|${c.heal.key}|${c.who.id}`
+    : `${c.enemy.id}|${c.best.label}`;
   const distinct = new Map();
   for ( const c of candidates ) {
     const id = keyOf(c);
@@ -203,9 +220,11 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
   // For checking the planner's choices (the console, tests): the top choices and their scores.
   plan.ranking = ranked.slice(0, 6).map(c => ({ choice: keyOf(c), name: c.area ? c.area.option.name
+    : c.heal ? `${c.heal.name} → ${c.who.name}`
     : `${c.enemy.name}: ${c.best.chosen.map(x => x.attack.name).join(", ")}`, score: Math.round(c.score * 10) / 10,
     detail: c.area ? { value: c.placed.value, caught: c.placed.caught.map(e => `${e.name} ${Math.round(e.worth)}`),
-      at: c.here.point, lost: c.lost, ...c.parts } : { value: c.best.value, at: c.here.point } }));
+      at: c.here.point, lost: c.lost, ...c.parts } : c.heal ? { worth: c.worth, at: c.here.point }
+      : { value: c.best.value, at: c.here.point } }));
 
   if ( ranked.length ) {
     let index = choice ? ranked.findIndex(c => keyOf(c) === choice) : -1;
@@ -214,13 +233,14 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     plan.rank = index;
     plan.hasNext = ranked.length > 1;
     plan.choice = keyOf(pick);
-    if ( pick.area ) return finish(plan, areaPlan(snap, ctx, pick, { gmChoice: !!gmChoice && !!targetId }), snap, ctx);
-    return finish(plan, attackPlan(snap, ctx, pick, { gmChoice: !!gmChoice && (pick.enemy.id === targetId) }), snap, ctx);
+    if ( pick.area ) return done(plan, areaPlan(snap, ctx, pick, { gmChoice: !!gmChoice && !!targetId }));
+    if ( pick.heal ) return done(plan, healPlan(pick));
+    return done(plan, attackPlan(snap, ctx, pick, { gmChoice: !!gmChoice && (pick.enemy.id === targetId) }));
   }
 
   // ---- Nobody to hit this turn: move towards a target -------------------------------------------------------------
   if ( stayPut ) return { ...plan, reason: "NPCAUTOPILOT.Reason.FellShort" };
-  return finish(plan, movePlan(snap, ctx, approaches, targetId, gmChoice), snap, ctx);
+  return done(plan, movePlan(snap, ctx, approaches, targetId, gmChoice));
 }
 
 /* -------------------------------------------- */
@@ -285,7 +305,7 @@ function spaceInfo(snap, ctx, space) {
     else if ( dEnd <= e.speed + e.reach ) info.reachableBy++;         // It can walk up and hit us next turn.
     if ( dEnd <= 5 ) info.enemyAdjacent = true;                        // Ranged attacks at disadvantage.
   }
-  info.nearAlly = snap.allies.some(a => distanceBetween(snap, space.point, a) <= 5);
+  info.nearAlly = snap.allies.some(a => !a.downed && (distanceBetween(snap, space.point, a) <= 5));
   // Frightened by a creature it can see from here: its attacks have disadvantage.
   const fear = snap.self.conditions.frightenedBy;
   if ( fear?.length ) {
@@ -509,6 +529,115 @@ function areaPlan(snap, ctx, pick, { gmChoice }) {
 }
 
 /* -------------------------------------------- */
+/*  Healing                                      */
+/* -------------------------------------------- */
+
+/**
+ * Who it could heal: itself, and (Int 6+, healing that reaches others) its allies, including allied characters at
+ * 0 HP who are making death saves. Each comes with what healing them is worth (healWorth).
+ */
+function healTargets(snap, ctx, heal) {
+  const self = snap.self;
+  const out = [{ id: self.tokenDoc.id, name: self.name, tokenDoc: self.tokenDoc, hp: self.hp, hpMax: self.hpMax,
+    downed: false, self: true, type: self.actor.system.details?.type?.value ?? null }];
+  if ( !heal.selfOnly && (ctx.band !== "low") ) out.push(...snap.allies);
+  // 2014 Cure Wounds and Healing Word have no effect on undead or constructs.
+  return heal.legacyHeal ? out.filter(w => !["undead", "construct"].includes(w.type)) : out;
+}
+
+/**
+ * What restoring `amount` hit points to a creature is worth, in the same points as damage when scoring.
+ *  - only the hit points it's missing count (healing a scratch is mostly wasted);
+ *  - at half HP or below each point counts 1.5 times, at a quarter or below twice: it's about to drop;
+ *  - an ally at 0 HP getting back up is worth a lot more than the hit points (it acts again);
+ *  - above three quarters, it isn't worth healing unless a full heal's worth is missing.
+ * @returns {number}  0 if it isn't worth it.
+ */
+function healWorth(who, amount) {
+  if ( !who.hpMax ) return 0;
+  if ( who.downed ) return 8 + Math.min(amount, who.hpMax);
+  const missing = who.hpMax - who.hp;
+  if ( missing <= 0 ) return 0;
+  const share = who.hp / who.hpMax;
+  if ( (share > 0.75) && (missing < amount) ) return 0;
+  const urgency = share <= 0.25 ? 2 : (share <= 0.5 ? 1.5 : 1);
+  return Math.min(amount, missing) * urgency;
+}
+
+/**
+ * The best creature to heal with `heal` from this space (within its range: touch is the next square), scored like an
+ * attack: what the healing is worth, less what it spends, plus where it ends up.
+ * @returns {object|null}  A candidate {here, heal, who, worth, score, disengage}, or null.
+ */
+function bestHealAt(snap, ctx, here, heal) {
+  let best = null;
+  for ( const who of healTargets(snap, ctx, heal) ) {
+    if ( !who.self && (distanceBetween(snap, here.point, who) > heal.range) ) continue;
+    const worth = healWorth(who, heal.avgHeal);
+    if ( worth <= 0 ) continue;
+    const position = positionTerms(ctx, here);
+    const score = worth - heal.cost + position.delta;
+    if ( !best || (score > best.score) ) best = { here, heal, who, worth: Math.round(worth * 10) / 10, score,
+      disengage: position.disengage };
+  }
+  return best;
+}
+
+/** The "why" for healing someone. */
+function healWhy(who) {
+  if ( who.self ) return { key: "NPCAUTOPILOT.Why.HealSelf", data: { hp: who.hp, max: who.hpMax } };
+  if ( who.downed ) return { key: "NPCAUTOPILOT.Why.HealDowned", data: { target: who.name } };
+  return { key: "NPCAUTOPILOT.Why.HealAlly", data: { target: who.name, hp: who.hp, max: who.hpMax } };
+}
+
+/** The plan for healing as its action. */
+function healPlan(pick) {
+  const { here, heal, who, disengage } = pick;
+  const why = [healWhy(who)];
+  if ( disengage ) why.push({ key: "NPCAUTOPILOT.Why.Disengage", data: { feature: disengage.name } });
+  else if ( here.provokers.length ) {
+    why.push({ key: "NPCAUTOPILOT.Why.Provokes", data: { names: here.provokers.map(e => e.name).join(", ") } });
+  }
+  return { kind: "heal", space: here.space, heal, who, why, disengage };
+}
+
+/**
+ * A bonus action that heals (Healing Word, Second Wind, a 2024 potion), added to a finished plan when it's worth it:
+ * someone it can reach from where it ends up is at half HP or below (or an ally is at 0 HP). Not when its bonus
+ * action is already spent (a bonus-action Disengage), and not a spell with a slot if its action already casts one
+ * (2014: a bonus-action spell leaves only a cantrip for the action; 2024: one spell slot a turn).
+ * @returns {object} The plan, with `bonusHeal` set (or null).
+ */
+function addBonusHeal(plan, snap, ctx, heals) {
+  plan.bonusHeal = null;
+  if ( !plan || !["attack", "area", "move", "flee", "heal"].includes(plan.kind) ) return plan;
+  if ( plan.disengage || (plan.fleeAction === "bonus") ) return plan;
+  const mainSpell = [...(plan.attacks ?? []).map(a => a.spell), plan.area?.spell, plan.heal?.spell]
+    .some(sp => sp && (sp.level > 0));
+  const end = plan.end ?? plan.waypoints?.at(-1) ?? { x: snap.self.tokenDoc.x, y: snap.self.tokenDoc.y };
+  let best = null;
+  for ( const h of heals ) {
+    if ( h.activation !== "bonus" ) continue;
+    if ( h.spell && mainSpell ) continue;
+    for ( const who of healTargets(snap, ctx, h) ) {
+      if ( !who.self && (distanceBetween(snap, end, who) > h.range) ) continue;
+      // The action already heals this creature: count that first.
+      const hp = who.hp + ((plan.kind === "heal") && (plan.targetId === who.id) ? plan.expectedHeal : 0);
+      const after = { ...who, hp, downed: who.downed && (hp <= 0) };
+      if ( !after.downed && (after.hp > after.hpMax / 2) ) continue;
+      const value = healWorth(after, h.avgHeal) - h.cost;
+      if ( (value > 1) && (!best || (value > best.value)) ) best = { h, who: after, value };
+    }
+  }
+  if ( !best ) return plan;
+  const { h, who } = best;
+  plan.bonusHeal = { itemId: h.itemId, activityId: h.activityId, name: h.name, spell: h.spell, range: h.range,
+    avgHeal: Math.round(h.avgHeal * 10) / 10, targetId: who.id, targetName: who.name, self: !!who.self };
+  plan.why = [...(plan.why ?? []), healWhy(who)];
+  return plan;
+}
+
+/* -------------------------------------------- */
 /*  Fleeing                                      */
 /* -------------------------------------------- */
 
@@ -648,6 +777,19 @@ function finish(plan, choice, snap, ctx) {
         caught: placed.caught.map(e => ({ id: e.id, name: e.name, fail: e.fail === undefined ? null : Math.round(e.fail * 100) }))
       },
       expected: Math.round(placed.expected * 10) / 10,
+      totalCost: plan.moveCost
+    });
+    return plan;
+  }
+
+  if ( choice.kind === "heal" ) {
+    const { heal, who } = choice;
+    Object.assign(plan, {
+      targetId: who.id, targetName: who.name, healSelf: !!who.self,
+      heal: { itemId: heal.itemId, activityId: heal.activityId, name: heal.name, spell: heal.spell, range: heal.range,
+        avgHeal: Math.round(heal.avgHeal * 10) / 10 },
+      // What it should really restore: no more than the hit points missing.
+      expectedHeal: Math.round(Math.min(heal.avgHeal, who.downed ? who.hpMax : who.hpMax - who.hp) * 10) / 10,
       totalCost: plan.moveCost
     });
     return plan;

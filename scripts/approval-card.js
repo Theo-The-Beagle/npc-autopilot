@@ -132,6 +132,14 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
       : t("NPCAUTOPILOT.Card.Area", { area: what, targets: who });
     if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
     if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
+  } else if ( plan.kind === "heal" ) {
+    // "Move 10 ft, then Cure Wounds on Cultist." / "Potion of Healing on itself."
+    const heal = `<strong>${esc(plan.heal.name)}</strong>`;
+    const target = plan.healSelf ? t("NPCAUTOPILOT.Card.Itself") : esc(plan.targetName);
+    line = plan.moveCost ? t("NPCAUTOPILOT.Card.MoveHeal", { distance: plan.moveCost, units, heal, target })
+      : t("NPCAUTOPILOT.Card.Heal", { heal, target });
+    if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
+    if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
   } else if ( plan.kind === "flee" ) {
     const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
@@ -141,6 +149,9 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
   } else {
     line = t("NPCAUTOPILOT.Card.Nothing");
   }
+  // A bonus action that heals, on top: "…, then Healing Word on Cultist (bonus action)."
+  if ( plan.bonusHeal ) line += " " + t("NPCAUTOPILOT.Card.BonusHeal", { heal: `<strong>${esc(plan.bonusHeal.name)}</strong>`,
+    target: plan.bonusHeal.self ? t("NPCAUTOPILOT.Card.Itself") : esc(plan.bonusHeal.targetName) });
 
   // ---- Why, in a few words -------------------------------------------------------------------------------------
   const safe = data => Object.fromEntries(Object.entries(data ?? {}).map(([k, v]) => [k, esc(String(v))]));
@@ -187,6 +198,17 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
       : t("NPCAUTOPILOT.Card.UsesSlot", { level: a.spell.level }));
     else if ( a.spell?.cost ) expect += " " + t("NPCAUTOPILOT.Card.UsesDaily");
     if ( a.recharge ) expect += " " + t("NPCAUTOPILOT.Card.UsesRecharge");
+  }
+  // Healing: about how much, and what it spends.
+  const spentLabel = sp => !sp ? "" : sp.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
+    : sp.slot ? t("NPCAUTOPILOT.Card.UsesSlot", { level: sp.level }) : (sp.cost ? t("NPCAUTOPILOT.Card.UsesDaily") : "");
+  if ( plan.kind === "heal" ) {
+    expect = [t("NPCAUTOPILOT.Card.ExpectHeal", { heal: plan.expectedHeal, average: plan.heal.avgHeal }),
+      spentLabel(plan.heal.spell)].filter(Boolean).join(" ");
+  }
+  if ( plan.bonusHeal ) {
+    expect = [expect, t("NPCAUTOPILOT.Card.ExpectBonusHeal", { name: esc(plan.bonusHeal.name), average: plan.bonusHeal.avgHeal }),
+      spentLabel(plan.bonusHeal.spell)].filter(Boolean).join(" ");
   }
   const notes = (plan.notes ?? []).map(n => `<p class="npca-note">${t(n)}</p>`).join("");
 
@@ -310,6 +332,13 @@ function describeResult(result, plan, units) {
     if ( a.died ) parts.push(t("NPCAUTOPILOT.Log.Died", { target: esc(a.targetName ?? "") }));
     else if ( a.deathFailures ) parts.push(t("NPCAUTOPILOT.Log.DeathFailures", { target: esc(a.targetName ?? ""), count: a.deathFailures }));
     else if ( a.hit && a.note2 ) parts.push(t(a.note2, { target: esc(a.targetName ?? "") }));
+  }
+  // Healing: "Cure Wounds → Cultist: 8 HP (applied)."
+  for ( const h of result.heals ?? [] ) {
+    if ( h.note ) { parts.push(t(h.note, { name: esc(h.name), target: esc(h.targetName ?? "") })); continue; }
+    if ( !h.used ) continue;
+    parts.push(t(h.applied ? "NPCAUTOPILOT.Log.HealApplied" : "NPCAUTOPILOT.Log.Healed",
+      { name: esc(h.name), target: esc(h.targetName ?? ""), heal: h.healed }));
   }
   for ( const note of new Set((result.attacks ?? []).map(a => a.note).filter(Boolean)) ) parts.push(t(note));
   if ( result.note ) parts.push(t(result.note));

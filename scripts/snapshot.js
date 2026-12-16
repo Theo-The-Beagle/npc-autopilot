@@ -61,6 +61,9 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     const downed = attackDowned && isDowned(combatant);
     if ( isDown(combatant) && !downed ) {
       if ( areEnemies(tokenDoc, other) ) enemiesDown++;
+      // An ally at 0 HP who is still making death saves (a player character, when a friendly NPC is autopiloted):
+      // healing gets them back up, so the healer wants to know where they are.
+      else if ( areAllies(tokenDoc, other) && isDowned(combatant) ) allies.push(allyEntry(other, true));
       continue;
     }
 
@@ -68,7 +71,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     for ( const o of other.getOccupiedGridSpaceOffsets() ) occupied.set(`${o.i},${o.j}`, { friendly });
 
     if ( friendly ) {
-      if ( areAllies(tokenDoc, other) ) allies.push({ tokenDoc: other, id: other.id, name: other.name });
+      if ( areAllies(tokenDoc, other) ) allies.push(allyEntry(other, false));
       continue;
     }
     // Only what the NPC can actually see. A blinded creature still knows where (non-hidden, visible) enemies
@@ -118,6 +121,16 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
  * @param {Combatant} combatant
  * @returns {boolean}
  */
+/**
+ * An ally, as the planner sees it: where it is, and how hurt (for healing). `downed`: at 0 HP, making death saves.
+ * Allies that are down stay out of everything else (they don't block squares or count for Guardian).
+ */
+function allyEntry(other, downed) {
+  const hp = other.actor.system.attributes?.hp ?? {};
+  return { tokenDoc: other, id: other.id, name: other.name, actor: other.actor, downed,
+    hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0, type: other.actor.system.details?.type?.value ?? null };
+}
+
 export function isDown(combatant) {
   const actor = combatant.actor;
   if ( combatant.isDefeated || !actor ) return true;

@@ -6,6 +6,7 @@
  *                              damage on one creature, once per slot level it could use (upcasting), in the same
  *                              shape as an attack
  *  - listAreaFeatures(actor)   breath weapons and other area attacks that aren't spells (with uses or a recharge)
+ *  - listHeals(actor)          healing it can use as an action or bonus action (spells, potions, Second Wind)
  *  - readArea(activity)        an activity's area of effect (cone, sphere...) in feet, or null
  *  - saveFailChance(...)       the odds a creature fails a saving throw
  *  - parseMultiattack(actor)   its Multiattack feature turned into "slots" (which attacks, how many)
@@ -171,55 +172,18 @@ export function slotCost(level) {
  */
 export function listSpells(actor) {
   const out = [];
-  // Already concentrating? Casting another concentration spell would end the running one (dnd5e ends it without
-  // asking when it's cast with no dialog), and the running one is usually still doing its job. So while it holds,
-  // only spells without concentration are offered. When it ends, they come back.
-  const concentrating = (actor.concentration?.effects?.size ?? 0) > 0;
-  const slots = actor.system.spells ?? {};
-  // 2024: cast activity for each cached spell copy.
-  const casts = new Map(); // cached spell item id -> cast activity
-  for ( const item of actor.items ) {
-    for ( const act of item.system.activities ?? [] ) {
-      if ( act.type !== "cast" ) continue;
-      const cached = act.cachedSpell;
-      if ( cached ) casts.set(cached.id, act);
-    }
-  }
+  // castLevels decides what each spell can be cast at. Already concentrating? Casting another concentration spell
+  // would end the running one (dnd5e ends it without asking when it's cast with no dialog), and the running one is
+  // usually still doing its job. So while it holds, only spells without concentration are offered.
+  const casts = castActivities(actor);
 
   for ( const item of actor.items ) {
     if ( item.type !== "spell" ) continue;
     const cast = casts.get(item.id) ?? null;
-    if ( !cast && item.getFlag("dnd5e", "cachedFor") ) continue; // A cached copy whose cast activity is gone.
     const baseLevel = Number(item.system.level) || 0;
-    const method = item.system.method ?? "spell";
     const needsConcentration = !!item.system.properties?.has("concentration");
-    if ( needsConcentration && concentrating ) continue;
-    // A player character's levelled spells cast with slots must be prepared (dnd5e: prepared 1, or 2 = always).
-    // NPC stat blocks don't track preparing, so this only applies to characters.
-    if ( !cast && (actor.type === "character") && (method === "spell") && (baseLevel > 0)
-      && !(Number(item.system.prepared) > 0) ) continue;
-
-    // Which levels can it cast this at, and what does each spend?
-    const levels = []; // {level, slot}
-    if ( cast ) {
-      if ( cast.canUse === false ) continue;
-      if ( cast.uses?.max && !(cast.uses.value > 0) ) continue;
-      levels.push({ level: Number(cast.spell?.level) || baseLevel, slot: null, daily: !!cast.uses?.max });
-    } else if ( baseLevel === 0 ) levels.push({ level: 0, slot: null });
-    else if ( ["innate", "atwill"].includes(method) ) {
-      if ( item.system.uses?.max && !(item.system.uses.value > 0) ) continue;
-      levels.push({ level: baseLevel, slot: null, daily: !!item.system.uses?.max });
-    } else {
-      // Spell slots: every slot level at or above the spell's with one left, and pact slots.
-      for ( let l = baseLevel; l <= 9; l++ ) {
-        if ( (method !== "pact") && (slots[`spell${l}`]?.value > 0) && (slots[`spell${l}`]?.max > 0) ) {
-          levels.push({ level: l, slot: `spell${l}` });
-        }
-      }
-      const pact = slots.pact;
-      if ( (pact?.value > 0) && (pact.level >= baseLevel) ) levels.push({ level: pact.level, slot: "pact" });
-    }
-    if ( !levels.length ) continue;
+    const levels = castLevels(actor, item, cast);
+    if ( !levels?.length ) continue;
 
     for ( const activity of item.system.activities ?? [] ) {
       if ( !["attack", "damage", "save"].includes(activity.type) ) continue;
@@ -295,6 +259,168 @@ export function listSpells(actor) {
           }
         });
       }
+    }
+  }
+  return out;
+}
+
+/**
+ * 2024 stat blocks cast through a feature's "cast" activities. Each links a spell, and dnd5e keeps a hidden copy of
+ * that spell on the actor (CastActivity#cachedSpell). This maps each copy's item id to the cast activity that casts it.
+ * @param {Actor5e} actor
+ * @returns {Map<string, Activity>}
+ */
+function castActivities(actor) {
+  const casts = new Map();
+  for ( const item of actor.items ) {
+    for ( const act of item.system.activities ?? [] ) {
+      if ( act.type !== "cast" ) continue;
+      const cached = act.cachedSpell;
+      if ( cached ) casts.set(cached.id, act);
+    }
+  }
+  return casts;
+}
+
+/**
+ * Which levels a spell can be cast at right now, and what each spends. Shared by damage spells and healing spells.
+ *  - a 2024 cast activity: its own fixed level, spending its uses per day (if it has any);
+ *  - a cantrip: level 0, free;
+ *  - innate or at-will spells: their own level, spending the spell's own uses (if it has any);
+ *  - otherwise every slot level at or above the spell's with a slot left, plus pact slots.
+ * Spells needing concentration are left out while the caster is already concentrating (casting one would end the
+ * running spell). A player character's levelled spells cast with slots must be prepared (dnd5e: prepared 1, or 2 =
+ * always); NPC stat blocks don't track preparing.
+ * @param {Actor5e} actor
+ * @param {Item5e} item          The spell.
+ * @param {Activity|null} cast   Its 2024 cast activity, if it has one (castActivities).
+ * @returns {{level: number, slot: string|null, daily?: boolean}[]|null}  null if it can't be cast at all.
+ */
+function castLevels(actor, item, cast) {
+  if ( !cast && item.getFlag("dnd5e", "cachedFor") ) return null; // A cached copy whose cast activity is gone.
+  const baseLevel = Number(item.system.level) || 0;
+  const method = item.system.method ?? "spell";
+  const concentrating = (actor.concentration?.effects?.size ?? 0) > 0;
+  if ( item.system.properties?.has("concentration") && concentrating ) return null;
+  if ( !cast && (actor.type === "character") && (method === "spell") && (baseLevel > 0)
+    && !(Number(item.system.prepared) > 0) ) return null;
+
+  const slots = actor.system.spells ?? {};
+  const levels = [];
+  if ( cast ) {
+    if ( cast.canUse === false ) return null;
+    if ( cast.uses?.max && !(cast.uses.value > 0) ) return null;
+    levels.push({ level: Number(cast.spell?.level) || baseLevel, slot: null, daily: !!cast.uses?.max });
+  } else if ( baseLevel === 0 ) levels.push({ level: 0, slot: null });
+  else if ( ["innate", "atwill"].includes(method) ) {
+    if ( item.system.uses?.max && !(item.system.uses.value > 0) ) return null;
+    levels.push({ level: baseLevel, slot: null, daily: !!item.system.uses?.max });
+  } else {
+    for ( let l = baseLevel; l <= 9; l++ ) {
+      if ( (method !== "pact") && (slots[`spell${l}`]?.value > 0) && (slots[`spell${l}`]?.max > 0) ) {
+        levels.push({ level: l, slot: `spell${l}` });
+      }
+    }
+    const pact = slots.pact;
+    if ( (pact?.value > 0) && (pact.level >= baseLevel) ) levels.push({ level: pact.level, slot: "pact" });
+  }
+  return levels;
+}
+
+/* -------------------------------------------- */
+/*  Healing                                      */
+/* -------------------------------------------- */
+
+/**
+ * @typedef HealOption
+ * @property {string} key           "itemId.activityId@slot", to find it again.
+ * @property {string} itemId
+ * @property {string} activityId
+ * @property {string} name          "Cure Wounds", "Cure Wounds (2nd level)", "Potion of Healing", "Second Wind".
+ * @property {"action"|"bonus"} activation
+ * @property {number} range         How far away the creature it heals can be, in feet (touch = 5).
+ * @property {boolean} selfOnly     Only heals the user (Second Wind, a "Self" feature).
+ * @property {number} avgHeal       Average hit points restored.
+ * @property {number} cost          What spending it is worth when scoring (a slot, a daily use, a potion).
+ * @property {object|null} spell    As for damage spells: {level, baseLevel, slot, scaling, castItemId, castActivityId}.
+ * @property {boolean} legacyHeal   A 2014 healing spell, which does nothing to undead or constructs.
+ */
+
+/**
+ * Everything the creature can use right now to restore hit points, as an action or a bonus action.
+ * dnd5e 6.1.1: healing is a "heal" activity (HealActivity) whose `healing` field is the formula. dnd5e's own labels
+ * already work out the numbers (labels.damage[0].formula: "1d8 + 3" for Cure Wounds with +3), so we average those.
+ * Where it comes from:
+ *  - spells, cast with a slot, per day or at will (castLevels, the same rules as damage spells), upcast if the
+ *    healing gets bigger with the slot (Cure Wounds: +1d8 a level in 2014, +2d8 in 2024);
+ *  - features with uses (Second Wind) and consumables (a Potion of Healing), while they have uses or are in stock.
+ * Healing that needs a reaction, or takes a minute or more (Lay on Hands is an action; Prayer of Healing takes
+ * 10 minutes), isn't offered in combat beyond action and bonus action.
+ * @param {Actor5e} actor
+ * @returns {HealOption[]}
+ */
+export function listHeals(actor) {
+  const out = [];
+  const casts = castActivities(actor);
+  const legacy = game.settings.get("dnd5e", "rulesVersion") === "legacy";
+  for ( const item of actor.items ) {
+    const isSpell = item.type === "spell";
+    const cast = isSpell ? (casts.get(item.id) ?? null) : null;
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( activity.type !== "heal" ) continue;
+      const activation = activity.activation?.type;
+      if ( !["action", "bonus"].includes(activation) ) continue;
+      if ( !activity.healing?.formula ) continue;  // Healing with no roll (it only ends a condition).
+      // How far: touch reaches the next square; "self" (or affecting only itself) means it can only heal itself.
+      const units = activity.range?.units;
+      const selfOnly = (units === "self") || (activity.target?.affects?.type === "self");
+      const range = selfOnly ? 0 : (units === "touch" ? 5 : (Number(activity.range?.value) || 5));
+      // Area healing (Mass Healing Word heals up to six) is weighed here as healing one creature: a fair floor.
+      const base = averageOf(activity.labels?.damage?.[0]?.formula ?? activity.healing.formula);
+      const common = { itemId: item.id, activityId: activity.id, activation, range, selfOnly };
+
+      if ( isSpell ) {
+        const levels = castLevels(actor, item, cast);
+        if ( !levels?.length ) continue;
+        const baseLevel = Number(item.system.level) || 0;
+        for ( const { level, slot, daily } of levels ) {
+          if ( slot && (level > baseLevel) && !activity.canScale ) continue;
+          const scaling = slot ? Math.max(0, level - baseLevel) : 0;
+          // Extra dice from a higher slot: DamageData#scaledFormula gives the upcast formula ("3d8 + @mod"); the
+          // difference from the normal one is what the bigger slot adds.
+          let extra = 0;
+          if ( scaling && activity.healing.scaledFormula ) {
+            const data = activity.getRollData?.() ?? {};
+            const raw = f => averageOf(Roll.replaceFormulaData(f, data, { missing: "0" }));
+            extra = raw(activity.healing.scaledFormula(scaling)) - raw(activity.healing.formula);
+          }
+          out.push({
+            ...common,
+            key: `${item.id}.${activity.id}@${slot ?? level}`,
+            name: (level > baseLevel) && slot ? `${item.name} (${ordinal(level)} level)` : item.name,
+            avgHeal: base + Math.max(0, extra),
+            cost: (slot || daily) ? slotCost(level) : 0,
+            legacyHeal: legacy && (item.system.source?.rules !== "2024"),
+            spell: { level, baseLevel, slot, scaling, castItemId: cast?.item.id ?? null, castActivityId: cast?.id ?? null }
+          });
+        }
+        continue;
+      }
+
+      // Features and consumables: their uses (on the activity or the item), and a consumable has to be in stock.
+      const uses = activity.uses?.max ? activity.uses : item.system.uses;
+      if ( uses?.max && !(uses.value > 0) ) continue;
+      if ( (item.type === "consumable") && !(Number(item.system.quantity) > 0) ) continue;
+      out.push({
+        ...common,
+        key: `${item.id}.${activity.id}`,
+        name: item.name,
+        avgHeal: base,
+        // A potion or a limited use is worth keeping for when it matters: about as much as a 1st-level slot.
+        cost: ((item.type === "consumable") || uses?.max) ? slotCost(1) : 0,
+        legacyHeal: false,
+        spell: null
+      });
     }
   }
   return out;

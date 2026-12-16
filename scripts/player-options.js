@@ -458,7 +458,10 @@ const PC_WHY = {
   "NPCAUTOPILOT.Why.Flee": "Flee",
   "NPCAUTOPILOT.Why.AreaMany": "AreaMany",
   "NPCAUTOPILOT.Why.AreaOne": "AreaOne",
-  "NPCAUTOPILOT.Why.AreaNoAllies": "AreaNoAllies"
+  "NPCAUTOPILOT.Why.AreaNoAllies": "AreaNoAllies",
+  "NPCAUTOPILOT.Why.HealSelf": "HealSelf",
+  "NPCAUTOPILOT.Why.HealAlly": "HealAlly",
+  "NPCAUTOPILOT.Why.HealDowned": "HealDowned"
 };
 
 /**
@@ -466,7 +469,8 @@ const PC_WHY = {
  * left (so it updates as the player moves). Only on its own turn, in combat, on the scene being viewed.
  * @param {TokenDocument} tokenDoc
  * @param {number} usedMovement   Feet already walked this turn.
- * @returns {object|null}  The plan, plus `bonus`: a bonus action worth taking ({name, why}) or null.
+ * @returns {object|null}  The plan (with `bonusHeal` when a bonus action that heals is worth taking: Second Wind,
+ *                         Healing Word).
  */
 export function suggestTurn(tokenDoc, usedMovement) {
   const combat = currentCombatFor(tokenDoc);
@@ -478,20 +482,8 @@ export function suggestTurn(tokenDoc, usedMovement) {
     console.warn("NPC Autopilot | Couldn't plan the player character's turn.", err);
     return null;
   }
-  // Second Wind (or any bonus-action healing) when it's below half HP and has a use left.
-  const actor = tokenDoc.actor;
-  const hp = actor.system.attributes?.hp ?? {};
-  plan.bonus = null;
-  if ( (hp.max > 0) && (hp.value <= hp.max / 2) ) {
-    for ( const item of actor.items ) {
-      const heal = [...(item.system.activities ?? [])].find(a => (a.type === "heal") && (a.activation?.type === "bonus"));
-      if ( !heal ) continue;
-      const uses = heal.uses?.max ? heal.uses : item.system.uses;
-      if ( uses?.max && !(uses.value > 0) ) continue;
-      plan.bonus = { name: item.name, why: t("NPCAUTOPILOT.PCPlan.WhyHeal", { hp: hp.value, max: hp.max }) };
-      break;
-    }
-  }
+  // Bonus-action healing (Second Wind at half HP or below, Healing Word on a hurt ally) now comes from the planner
+  // itself (planner.js addBonusHeal), the same as for NPCs.
   return plan;
 }
 
@@ -520,6 +512,11 @@ function describeSuggestion(plan) {
     const who = esc(a.caught.map(c => c.name).join(", "));
     line = plan.moveCost ? t("NPCAUTOPILOT.PCPlan.MoveArea", { distance: plan.moveCost, units, area: what, targets: who })
       : t("NPCAUTOPILOT.PCPlan.Area", { area: what, targets: who });
+  } else if ( plan.kind === "heal" ) {
+    const heal = `<strong>${esc(plan.heal.name)}</strong>`;
+    const target = plan.healSelf ? t("NPCAUTOPILOT.PCPlan.Yourself") : esc(plan.targetName);
+    line = plan.moveCost ? t("NPCAUTOPILOT.PCPlan.MoveHeal", { distance: plan.moveCost, units, heal, target })
+      : t("NPCAUTOPILOT.PCPlan.Heal", { heal, target });
   } else if ( plan.kind === "flee" ) {
     const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
@@ -532,12 +529,12 @@ function describeSuggestion(plan) {
     line = (key && game.i18n.has(key)) ? t(key, safe(plan.reasonData)) : t("NPCAUTOPILOT.PCPlan.Nothing");
   }
   if ( before.length && (plan.kind !== "none") ) line = `${before.join(" ")} ${line}`;
-  if ( plan.bonus ) line += ` ${t("NPCAUTOPILOT.PCPlan.Bonus", { name: esc(plan.bonus.name) })}`;
+  if ( plan.bonusHeal ) line += ` ${t("NPCAUTOPILOT.PCPlan.BonusHeal", { heal: `<strong>${esc(plan.bonusHeal.name)}</strong>`,
+    target: plan.bonusHeal.self ? t("NPCAUTOPILOT.PCPlan.Yourself") : esc(plan.bonusHeal.targetName) })}`;
 
   const reasons = (plan.why ?? []).filter(w => PC_WHY[w.key]).map(w => t(`NPCAUTOPILOT.PCPlan.Why.${PC_WHY[w.key]}`, safe(w.data)));
   // Every reason it had gave away HP (it picked a target it can finish off): say the plain part instead.
   if ( !reasons.length && ["attack", "area"].includes(plan.kind) ) reasons.push(t("NPCAUTOPILOT.PCPlan.Why.Best", { target: esc(plan.targetName) }));
-  if ( plan.bonus ) reasons.push(plan.bonus.why);
   if ( (plan.kind === "move") && plan.reasonData?.target ) reasons.push(t("NPCAUTOPILOT.PCPlan.Why.OutOfReach", safe(plan.reasonData)));
   return { line, why: reasons.length ? t("NPCAUTOPILOT.Card.Why", { reasons: reasons.join("; ") }) : "" };
 }
@@ -580,6 +577,11 @@ function suggestedKeys(plan) {
   const keys = new Set();
   for ( const a of plan?.attacks ?? [] ) keys.add(`${a.itemId}.${a.activityId}`);
   if ( plan?.area ) keys.add(`${plan.area.itemId}.${plan.area.activityId}`);
+  for ( const h of [plan?.heal, plan?.bonusHeal] ) {
+    if ( !h ) continue;
+    keys.add(`${h.itemId}.${h.activityId}`);
+    if ( h.spell?.castActivityId ) keys.add(`${h.spell.castItemId}.${h.spell.castActivityId}`);
+  }
   return keys;
 }
 
