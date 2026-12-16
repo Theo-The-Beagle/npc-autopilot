@@ -31,7 +31,8 @@ export const FLAGS = {
   MODE: "mode",
   TACTICS: "tactics",
   SCENE_ENABLED: "enabled", // Scene flag: the on/off toggle in the token controls.
-  CARD: "card"              // Chat message flag: marks our approval/log cards and holds their state.
+  CARD: "card",             // Chat message flag: marks our approval/log cards and holds their state.
+  ACTED_ROUND: "actedRound" // Combatant flag: the round the autopilot last took this combatant's turn in.
 };
 
 /** Statuses that mean the creature can't act, so the module leaves its turn to the GM. */

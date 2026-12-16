@@ -12,7 +12,7 @@ import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
-import { runner, onPostRollConfiguration } from "./executor.js";
+import { runner, onPostRollConfiguration, onPauseGame } from "./executor.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -156,6 +156,7 @@ Hooks.on("deleteCombat", combat => {
 // The GM stepping in during an NPC's turn.
 Hooks.on("preMoveToken", onPreMoveToken); // The GM's attempt, even one Foundry turns down mid-move.
 Hooks.on("moveToken", onMoveToken);
+Hooks.on("pauseGame", onPauseGame);       // Pausing the game pauses an autopilot move under way.
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
 
 // "Roll NPC dice digitally": the autopilot's own rolls skip manual dice entry.

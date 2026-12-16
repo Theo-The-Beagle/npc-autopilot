@@ -40,6 +40,7 @@ export class TurnState {
     this.ourMoves = new Set(); // Foundry movement ids of our own moves, so the GM's moves can be told apart.
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
+    this.resumeMove = null; // While Foundry is paused mid-move: the callback that lets the move carry on.
   }
 
   /** The Combat document, looked up fresh each time. */
@@ -67,6 +68,52 @@ export class TurnState {
 }
 
 /* -------------------------------------------- */
+/*  Pausing                                      */
+/* -------------------------------------------- */
+
+/**
+ * Wait while Foundry is paused (the GM's spacebar / pause button). Returns early if the turn is stopped meanwhile.
+ * The autopilot calls this before every step, so pausing the game holds the NPC where it is and unpausing carries
+ * on from the same step.
+ * @param {TurnState} state
+ */
+export async function waitWhilePaused(state) {
+  while ( game.paused && !state?.stopped ) await wait(250);
+}
+
+/**
+ * The pause between steps (the "Step delay" setting), then wait out any game pause.
+ * @param {TurnState} state
+ * @param {number} [ms]
+ */
+export async function step(state, ms=game.settings.get(MODULE_ID, "stepDelay")) {
+  await wait(ms);
+  await waitWhilePaused(state);
+}
+
+/**
+ * Hook: pauseGame(paused) (Foundry 14, client/game.mjs).
+ * Pausing doesn't stop a GM's token from moving, so a move already under way is paused by hand:
+ * TokenDocument#pauseMovement() stops it at its next checkpoint (every waypoint of our moves is one) and returns a
+ * callback that resumes it. Only the user who started a move can pause it, which is us (the active GM).
+ */
+export function onPauseGame(paused) {
+  const state = runner.state;
+  if ( !state ) return;
+  if ( paused && state.moving && !state.resumeMove ) {
+    try {
+      state.resumeMove = state.tokenDoc.pauseMovement() ?? null; // Null if it's already on its last stretch.
+    } catch ( err ) {
+      console.warn("NPC Autopilot | Couldn't pause the movement.", err);
+    }
+  } else if ( !paused && state.resumeMove ) {
+    const resume = state.resumeMove;
+    state.resumeMove = null;
+    if ( !state.stopped ) resume();
+  }
+}
+
+/* -------------------------------------------- */
 /*  Carrying out a plan                          */
 /* -------------------------------------------- */
 
@@ -83,19 +130,23 @@ export async function executePlan(state, plan) {
   const combat = state.combat;
 
   // ---- 1. Move -------------------------------------------------------------------------------------------
+  await waitWhilePaused(state);
+  if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
   if ( plan.waypoints?.length ) {
     state.moving = true;
     try {
       // The extra option [MODULE_ID]: true travels with the update, so our moveToken hook can tell this move
-      // apart from the GM dragging the token (see main.js).
-      await tokenDoc.move(plan.waypoints, { [MODULE_ID]: true, showRuler: true });
+      // apart from the GM dragging the token (see main.js). Every waypoint is a checkpoint, so pausing the game
+      // stops the token at the next one (see onPauseGame) instead of letting it walk the whole route.
+      const waypoints = plan.waypoints.map(w => ({ ...w, checkpoint: true }));
+      await tokenDoc.move(waypoints, { [MODULE_ID]: true, showRuler: true });
       await tokenDoc.object?.movementAnimationPromise; // Let the animation finish before attacking.
     } finally {
       state.moving = false;
     }
     result.moved = plan.moveCost;
     if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
-    await wait(delay);
+    await step(state, delay);
   }
   if ( plan.kind !== "attack" ) return result;
 
@@ -126,7 +177,7 @@ export async function executePlan(state, plan) {
     const usage = await activity.use({ subsequentActions: false }, { configure: false }, {});
     if ( !usage ) return { ...result, note: "NPCAUTOPILOT.Log.UseFailed" };
     if ( !state.live ) return { ...result, stopped: state.stopReason ?? "turn" };
-    await wait(delay);
+    await step(state, delay);
 
     // The rolls link back to the item card through system.origin, exactly as dnd5e does it itself.
     const linked = { data: { system: { origin: usage.message?.id } } };
@@ -146,7 +197,7 @@ export async function executePlan(state, plan) {
     result.attackTotal = roll.total;
     result.ac = ac;
     if ( !result.hit || !state.live ) return { ...result, stopped: state.live ? null : (state.stopReason ?? "turn") };
-    await wait(delay);
+    await step(state, delay);
 
     // ---- 4. Roll damage -------------------------------------------------------------------------------------
     // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical doubles the dice the dnd5e way
@@ -205,10 +256,9 @@ export function onPostRollConfiguration(rolls, config) {
  * @param {TurnState} state
  */
 export async function endTurn(state) {
-  const combat = state.combat;
-  if ( combat && (combat.combatant?.id === state.combatantId) && (combat.round === state.round)
-    && (combat.turn === state.turn) ) {
-    await wait(game.settings.get(MODULE_ID, "stepDelay"));
-    await combat.nextTurn();
-  }
+  // Pause first (and wait out any game pause), then check the tracker is still on this NPC: the GM may have moved
+  // on, or gone back, while we waited.
+  await step(state);
+  // state.live: not stopped (toggle, takeover...) and still this NPC's turn.
+  if ( state.live ) await state.combat.nextTurn();
 }

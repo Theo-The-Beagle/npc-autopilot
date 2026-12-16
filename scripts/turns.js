@@ -12,7 +12,7 @@ import { MODULE_ID, MODES, FLAGS, CANNOT_ACT, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
-import { runner, TurnState, executePlan, endTurn } from "./executor.js";
+import { runner, TurnState, executePlan, endTurn, waitWhilePaused } from "./executor.js";
 import { postCard, updateCard, STATUS } from "./approval-card.js";
 
 /* -------------------------------------------- */
@@ -81,11 +81,19 @@ async function startTurn(combat, combatant) {
   if ( isDown(combatant) ) return;                         // Defeated or at 0 HP.
   if ( CANNOT_ACT.some(s => combatant.actor.statuses.has(s)) ) return; // Stunned etc.: the GM handles it.
 
+  // Already had its turn this round? Going back a turn in the tracker (or back a whole round) lands on NPCs that
+  // have already acted; replaying them would give them a second turn. So each combatant remembers the round the
+  // autopilot last took it in, and the autopilot leaves it alone until a later round. The GM can still play it.
+  const acted = combatant.getFlag(MODULE_ID, FLAGS.ACTED_ROUND);
+  if ( Number.isFinite(acted) && (acted >= combat.round) ) return;
+
   const state = new TurnState(combat, combatant);
-  runner.state = state;
+  runner.state = state; // Set before the flag write below, so a repeat of the hook sees this turn as handled.
+  await combatant.setFlag(MODULE_ID, FLAGS.ACTED_ROUND, combat.round);
 
   // A short pause so start-of-turn effects from dnd5e and other modules (Combat Booster etc.) settle first.
   await wait(300);
+  await waitWhilePaused(state); // Game paused: hold the turn until it's unpaused.
   if ( !state.live ) return;
 
   const plan = buildPlan(tokenDoc, combat);
