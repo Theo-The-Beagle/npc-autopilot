@@ -8,7 +8,7 @@
  */
 import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
-import { bindCardButtons } from "./approval-card.js";
+import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreUseActivity
 } from "./turns.js";
@@ -142,6 +142,15 @@ Hooks.on("combatTurnChange", onCombatTurnChange);
 // Combat ended or deleted: let go of the turn in progress.
 Hooks.on("deleteCombat", combat => {
   if ( runner.state?.combatId === combat.id ) runner.state.stop("turn");
+  // Any card still waiting on a button belongs to a combat that no longer exists: mark it out of date so its
+  // buttons go away. Only the active GM writes, so two GMs don't both update the same messages.
+  if ( !game.user.isActiveGM ) return;
+  for ( const message of game.messages ) {
+    const card = message.getFlag(MODULE_ID, FLAGS.CARD);
+    if ( (card?.status === STATUS.PENDING) && (card.plan?.combatId === combat.id) ) {
+      updateCard(message.id, { status: STATUS.STALE });
+    }
+  }
 });
 
 // The GM stepping in during an NPC's turn.

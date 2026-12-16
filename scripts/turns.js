@@ -216,7 +216,14 @@ export async function onCardAction(message, action, targetId) {
 export function onMoveToken(tokenDoc, movement, operation, user) {
   const state = runner.state;
   if ( !state || state.stopped || (tokenDoc.id !== state.tokenDoc.id) ) return;
-  if ( operation?.[MODULE_ID] || (state.moving && user?.isSelf) ) return; // Our own move.
+  // Our own move? It carries our marker in its options; Foundry 14 also gives each move an id, and a later stage of
+  // the same move (after a pause, say) lists the earlier ids in movement.chain. We can't go by user: the autopilot
+  // runs on the GM's own client, so the GM dragging the token mid-move comes from the same user as our move.
+  if ( operation?.[MODULE_ID] ) {
+    if ( movement?.id ) state.ourMoves.add(movement.id);
+    return;
+  }
+  if ( movement?.id && (state.ourMoves.has(movement.id) || movement.chain?.some(id => state.ourMoves.has(id))) ) return;
   takeOver(state, "moved");
 }
 

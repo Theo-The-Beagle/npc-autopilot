@@ -65,6 +65,7 @@
       "Nearest": "Why: {target} is the nearest enemy it can reach ({distance} {units} by path).",
       "GMChoice": "Why: your choice of target ({distance} {units} by path).",
       "OutOfReach": "Why: no enemy is in reach this turn; {target} is the nearest ({distance} {units} by path).",
+    "GMChoiceOutOfReach": "Why: your choice of target; out of reach this turn ({distance} {units} by path).",
       "NoEnemies": "It can't see any enemies.",
       "NoRoute": "It can't find a way to any enemy it can see.",
       "NoMelee": "It has no melee attack it can use, so this turn is yours (ranged and spells come in later stages).",

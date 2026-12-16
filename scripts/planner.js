@@ -95,7 +95,7 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false }={}) {
     plan.reason = plan.gmChoice ? "NPCAUTOPILOT.Reason.GMChoice" : "NPCAUTOPILOT.Reason.Nearest";
   } else {
     plan.kind = approach.waypoints.length ? "move" : "none";
-    plan.reason = "NPCAUTOPILOT.Reason.OutOfReach";
+    plan.reason = plan.gmChoice ? "NPCAUTOPILOT.Reason.GMChoiceOutOfReach" : "NPCAUTOPILOT.Reason.OutOfReach";
   }
   plan.reasonData = { target: enemy.name, distance: plan.totalCost, units: snap.grid.units || "ft" };
   return plan;

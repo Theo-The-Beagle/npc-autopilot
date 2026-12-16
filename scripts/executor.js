@@ -37,6 +37,7 @@ export class TurnState {
     this.stopped = false;   // Set once anything stops this turn.
     this.stopReason = null; // "toggle", "moved", "used", "turn", "handback", "skip"
     this.moving = false;    // True while our own TokenDocument#move is running.
+    this.ourMoves = new Set(); // Foundry movement ids of our own moves, so the GM's moves can be told apart.
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
   }
