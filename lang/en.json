@@ -384,7 +384,8 @@
       "Heal": "{heal} on <strong>{target}</strong>.",
       "MoveHeal": "Move {distance} {units}, then {heal} on <strong>{target}</strong>.",
       "Yourself": "yourself",
-      "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>."
+      "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>.",
+      "BonusHealSelf": "Bonus action: {heal}."
     }
   }
 }

@@ -26,6 +26,11 @@ the plan; **Next option** on the card shows the next best.
   says so); charmed ones never attack their charmer (unknown charmer: the turn is yours); stunned, paralyzed,
   asleep and other creatures that can't act hand the turn to you with a card. Advantage and disadvantage from both
   creatures' conditions are applied, and hits on paralyzed or unconscious creatures within 5 ft are critical.
+- **Healing:** spells, potions and features that heal (Cure Wounds, Healing Word, Second Wind) are weighed against
+  attacking. Healing counts only up to the hit points missing, and more when the creature is at half HP or below.
+  Healing that takes a bonus action is added on top of the attack when someone it can reach is at half HP or below
+  (never alongside a levelled spell from the action). Int 1–5 creatures only heal themselves; 2014 healing spells
+  that say so skip undead and constructs. Player characters get the same in their suggested turn.
 - **Going back a turn** in the tracker never replays an NPC that already had its turn that round, and **pausing the
   game** holds the autopilot until you unpause.
 

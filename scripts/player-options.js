@@ -529,8 +529,12 @@ function describeSuggestion(plan) {
     line = (key && game.i18n.has(key)) ? t(key, safe(plan.reasonData)) : t("NPCAUTOPILOT.PCPlan.Nothing");
   }
   if ( before.length && (plan.kind !== "none") ) line = `${before.join(" ")} ${line}`;
-  if ( plan.bonusHeal ) line += ` ${t("NPCAUTOPILOT.PCPlan.BonusHeal", { heal: `<strong>${esc(plan.bonusHeal.name)}</strong>`,
-    target: plan.bonusHeal.self ? t("NPCAUTOPILOT.PCPlan.Yourself") : esc(plan.bonusHeal.targetName) })}`;
+  // "Bonus action: Second Wind." on yourself; "Bonus action: Healing Word on Zanna." on someone else.
+  if ( plan.bonusHeal ) {
+    const heal = `<strong>${esc(plan.bonusHeal.name)}</strong>`;
+    line += " " + (plan.bonusHeal.self ? t("NPCAUTOPILOT.PCPlan.BonusHealSelf", { heal })
+      : t("NPCAUTOPILOT.PCPlan.BonusHeal", { heal, target: esc(plan.bonusHeal.targetName) }));
+  }
 
   const reasons = (plan.why ?? []).filter(w => PC_WHY[w.key]).map(w => t(`NPCAUTOPILOT.PCPlan.Why.${PC_WHY[w.key]}`, safe(w.data)));
   // Every reason it had gave away HP (it picked a target it can finish off): say the plain part instead.
