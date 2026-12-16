@@ -218,7 +218,7 @@
       "Thrown": "thrown {range} {units}",
       "Or": " or ",
       "CanHit": "Can hit now: {names}",
-      "LongRange": "Long range (disadvantage): {names}",
+      "LongRange": "Long range: {names}",
       "NobodyInReach": "Nobody you can see is in reach or range.",
       "UseHint": "Use it: the normal dnd5e dialog opens and you roll.",
       "Actions": "Actions",
@@ -236,7 +236,81 @@
       "SaveDC": "DC {dc} {ability} save",
       "Concentration": "concentration",
       "InRange": "In range: {names}",
-      "NobodyInRange": "Nobody you can see is in range."
+      "NobodyInRange": "Nobody you can see is in range.",
+      "NameAdv": "{name} (advantage)",
+      "NameDis": "{name} (disadvantage)",
+      "NameAutoCrit": "{name} (advantage, a hit is a critical)",
+      "EndsConcentration": "concentration, ends {name}",
+      "Standard": "Other actions",
+      "RulesHint": "Open the rule"
+    },
+    "Cond": {
+      "CantAct": "you can't take actions or reactions this turn.",
+      "Prone": "standing up costs {cost} {units} (half your speed). Until you stand, your attacks have disadvantage and crawling costs double.",
+      "ProneStuck": "your speed is 0, so you can't stand up; your attacks have disadvantage.",
+      "Grappled2014": "your speed is 0 (grappled by {names}).",
+      "Grappled2024": "your speed is 0, and your attacks against anyone but {names} have disadvantage.",
+      "Restrained": "your speed is 0, your attacks and Dexterity saves have disadvantage, and attacks against you have advantage.",
+      "Blinded": "your attacks have disadvantage, and attacks against you have advantage.",
+      "Poisoned": "your attacks and ability checks have disadvantage.",
+      "Invisible": "your attacks have advantage (not against creatures with truesight or blindsight).",
+      "Deafened": "you can't hear (spells with a verbal part still work).",
+      "Frightened": "your attacks have disadvantage while {names} is in sight, and you can't move closer to them.",
+      "FrightenedOutOfSight": "{names} is out of sight, so no disadvantage; you still can't move closer to them.",
+      "FrightenedUnknown": "your attacks have disadvantage while the source of your fear is in sight, and you can't move closer to it (the module can't tell who it is).",
+      "Charmed": "you can't attack {names}, so they're left out of the lists.",
+      "CharmedUnknown": "you can't attack whoever charmed you (the module can't tell who it is).",
+      "Exhaustion2014": "dnd5e has applied the penalties for this level (level 1: disadvantage on checks; 2: half speed; 3: disadvantage on attacks and saves).",
+      "Exhaustion2024": "-{penalty} to every d20 roll, and {speed} ft less speed (dnd5e has applied it).",
+      "Concentrating": "<strong>Concentrating</strong> on {name}: casting another concentration spell ends it."
+    },
+    "Std": {
+      "dash": {
+        "Name": "Dash",
+        "Text": "Move up to your speed again this turn."
+      },
+      "disengage": {
+        "Name": "Disengage",
+        "Text": "Your movement doesn't provoke opportunity attacks for the rest of the turn."
+      },
+      "dodge": {
+        "Name": "Dodge",
+        "Text": "Until your next turn, attacks against you have disadvantage and you have advantage on Dexterity saves."
+      },
+      "help": {
+        "Name": "Help",
+        "Text": "Give an ally advantage on their next ability check, or on their next attack against a creature within 5 ft of you."
+      },
+      "hide": {
+        "Name": "Hide",
+        "Text": "Dexterity (Stealth) check to hide, out of sight of the enemy.",
+        "Text2024": "Dexterity (Stealth) check, DC 15, while out of sight and heavily obscured or behind cover."
+      },
+      "influence": {
+        "Name": "Influence",
+        "Text": "A Charisma (or Wisdom) check to change a creature's attitude."
+      },
+      "ready": {
+        "Name": "Ready",
+        "Text": "Choose a trigger and an action; take it as your reaction when the trigger happens."
+      },
+      "search": {
+        "Name": "Search",
+        "Text": "Wisdom (Perception) or Intelligence (Investigation) check to find something.",
+        "Text2024": "A Wisdom check (Insight, Medicine, Perception or Survival) to notice something."
+      },
+      "study": {
+        "Name": "Study",
+        "Text": "An Intelligence check to recall or work something out."
+      },
+      "useanobject": {
+        "Name": "Use an Object",
+        "Text": "Interact with a second object, or use one that takes an action."
+      },
+      "utilize": {
+        "Name": "Utilize",
+        "Text": "Use an object that takes an action."
+      }
     }
   }
 }

@@ -15,6 +15,7 @@ import { MODULE_ID, t } from "./constants.js";
 import { listAttacks } from "./actions.js";
 import { areEnemies, canSee, isDown } from "./snapshot.js";
 import { distanceBetween } from "./planner.js";
+import { readSelf, attackEdge, isModern, seesInvisible } from "./conditions.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -61,9 +62,96 @@ export function visibleEnemies(tokenDoc) {
     if ( !areEnemies(tokenDoc, other) ) continue;
     if ( isDown(other.combatant ?? { actor: other.actor, token: other }) ) continue;
     if ( !canSee(self, other.object) ) continue;
-    out.push({ id: other.id, name: other.name, distance: distanceBetween(snap, { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: other }) });
+    out.push({ id: other.id, doc: other, name: other.name, distance: distanceBetween(snap, { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: other }) });
   }
   return out.sort((a, b) => a.distance - b.distance);
+}
+
+/* -------------------------------------------- */
+/*  Conditions                                   */
+/* -------------------------------------------- */
+
+/**
+ * What the character's conditions mean for this turn, using the same rules the NPCs follow (conditions.js).
+ * dnd5e already sets speed to 0 for grappled, restrained, paralyzed, petrified and unconscious, and applies
+ * poisoned's disadvantage and exhaustion itself; here we only explain them and grey out what can't be done.
+ * @param {TokenDocument} tokenDoc
+ * @param {object[]} enemies   From visibleEnemies.
+ * @returns {{self: object, notes: string[], noActions: boolean, enemyAdjacent: boolean, charmers: Set<string>,
+ *            concentratingOn: string|null}}
+ */
+export function conditionState(tokenDoc, enemies) {
+  const actor = tokenDoc.actor;
+  const scene = tokenDoc.parent;
+  const self = readSelf(actor, scene);
+  const modern = self.modern;
+  const speed = Number(actor.system.attributes?.movement?.walk) || 0;
+  const label = s => game.i18n.localize(CONFIG.statusEffects.find(e => e.id === s)?.name ?? s);
+  const names = docs => docs.map(d => d.name).join(", ");
+  const notes = [];
+  const note = (status, key, data={}) => notes.push(`<strong>${label(status)}</strong>: ${t(`NPCAUTOPILOT.Cond.${key}`, data)}`);
+
+  if ( self.cantAct ) note(self.cantAct, "CantAct");
+  if ( self.prone ) {
+    const cost = Math.floor(speed / 2);
+    if ( speed > 0 ) note("prone", "Prone", { cost, units: tokenDoc.parent?.grid.units ?? "ft" });
+    else note("prone", "ProneStuck");
+  }
+  if ( actor.statuses.has("grappled") ) note("grappled", modern ? "Grappled2024" : "Grappled2014",
+    { names: Array.isArray(self.grappledBy) && self.grappledBy.length ? names(self.grappledBy) : "?" });
+  if ( self.restrained ) note("restrained", "Restrained");
+  if ( self.blinded ) note("blinded", "Blinded");
+  if ( actor.statuses.has("poisoned") ) note("poisoned", "Poisoned");
+  if ( self.invisible ) note("invisible", "Invisible");
+  if ( actor.statuses.has("deafened") ) note("deafened", "Deafened");
+
+  // Frightened: disadvantage while a source is in sight; can't move closer to it.
+  let fearInSight = false;
+  if ( self.frightenedBy === null ) { note("frightened", "FrightenedUnknown"); fearInSight = true; }
+  else if ( self.frightenedBy.length ) {
+    fearInSight = self.frightenedBy.some(d => enemies.some(e => e.id === d.id));
+    note("frightened", fearInSight ? "Frightened" : "FrightenedOutOfSight", { names: names(self.frightenedBy) });
+  }
+  // Charmed: can't attack the charmer (they drop out of the attack lists below).
+  const charmers = new Set();
+  if ( self.charmedBy === null ) note("charmed", "CharmedUnknown");
+  else if ( self.charmedBy.length ) {
+    for ( const d of self.charmedBy ) charmers.add(d.id);
+    note("charmed", "Charmed", { names: names(self.charmedBy) });
+  }
+  // Exhaustion: dnd5e applies the numbers; we say what they are.
+  const exhaustion = Number(actor.system.attributes?.exhaustion) || 0;
+  if ( exhaustion ) notes.push(`<strong>${label("exhaustion")} ${exhaustion}</strong>: `
+    + t(modern ? "NPCAUTOPILOT.Cond.Exhaustion2024" : "NPCAUTOPILOT.Cond.Exhaustion2014",
+      { penalty: 2 * exhaustion, speed: 5 * exhaustion }));
+  // Concentrating: a new concentration spell ends the current one.
+  const effect = actor.concentration?.effects?.first?.() ?? [...(actor.concentration?.effects ?? [])][0];
+  const concentratingOn = effect ? (fromUuidSync(effect.origin ?? "", { strict: false })?.name ?? effect.name) : null;
+  if ( concentratingOn ) notes.push(t("NPCAUTOPILOT.Cond.Concentrating", { name: concentratingOn }));
+
+  // A hostile creature within 5 ft that isn't incapacitated: ranged attacks have disadvantage (both rule sets).
+  const enemyAdjacent = enemies.some(e => (e.distance <= 5) && !NO_ACT.some(c => e.doc.actor?.statuses.has(c)));
+  return { self: { ...self, fearInSight, standing: false }, notes, noActions: !!self.cantAct, enemyAdjacent, charmers,
+    concentratingOn };
+}
+
+/** Conditions that stop a creature making attacks of any kind (a ranged attacker beside one is fine). */
+const NO_ACT = ["incapacitated", "paralyzed", "petrified", "stunned", "unconscious", "sleeping"];
+
+/**
+ * One enemy's name with the advantage or disadvantage the character would have attacking it now, as the NPCs work
+ * it out: "Zombie 1 (advantage)", "Mage (disadvantage)". Advantage and disadvantage together cancel out.
+ */
+function nameWithEdge(cond, enemy, { ranged=false, longRange=false }={}) {
+  const edge = attackEdge(cond.self, { id: enemy.id, actor: enemy.doc.actor, downed: false }, enemy.distance, {
+    rangedDisadvantage: ranged && (longRange || cond.enemyAdjacent),
+    fearInSight: cond.self.fearInSight,
+    enemySeesInvisible: seesInvisible(enemy.doc.actor)
+  });
+  if ( edge.autoCrit ) return t("NPCAUTOPILOT.Options.NameAutoCrit", { name: enemy.name });
+  if ( edge.edge > 0 ) return t("NPCAUTOPILOT.Options.NameAdv", { name: enemy.name });
+  if ( edge.edge < 0 ) return t("NPCAUTOPILOT.Options.NameDis", { name: enemy.name });
+  return enemy.name;
 }
 
 /**
@@ -71,7 +159,7 @@ export function visibleEnemies(tokenDoc) {
  * @param {TokenDocument} tokenDoc
  * @returns {object[]} {itemId, activityId, name, img, toHit, damage, rangeText, inReach: string[], longRange: string[]}
  */
-export function attackOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
+export function attackOptions(tokenDoc, enemies=visibleEnemies(tokenDoc), cond=conditionState(tokenDoc, enemies)) {
   const actor = tokenDoc.actor;
   const units = tokenDoc.parent?.grid.units ?? "ft";
   return listAttacks(actor).map(a => {
@@ -92,13 +180,15 @@ export function attackOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
       parts.push(t(a.thrown ? "NPCAUTOPILOT.Options.Thrown" : "NPCAUTOPILOT.Options.Range", { range: r, units }));
     }
     // Who it can hit from where the token stands now. Melee: within reach. Ranged or thrown: within normal range,
-    // or out to long range with disadvantage.
+    // or out to long range with disadvantage. Each name says if the roll has advantage or disadvantage, and a
+    // creature that charmed the character can't be attacked at all.
     const inReach = [];
     const longRange = [];
     for ( const e of enemies ) {
-      if ( (a.type === "melee") && (e.distance <= a.reach) ) inReach.push(e.name);
-      else if ( a.range && (e.distance <= a.range) ) inReach.push(e.name);
-      else if ( a.long && (e.distance <= a.long) ) longRange.push(e.name);
+      if ( cond.charmers.has(e.id) ) continue;
+      if ( (a.type === "melee") && (e.distance <= a.reach) ) inReach.push(nameWithEdge(cond, e));
+      else if ( a.range && (e.distance <= a.range) ) inReach.push(nameWithEdge(cond, e, { ranged: true }));
+      else if ( a.long && (e.distance <= a.long) ) longRange.push(nameWithEdge(cond, e, { ranged: true, longRange: true }));
     }
     return { itemId: a.itemId, activityId: a.activityId, name: a.name, img: item?.img, toHit, damage,
       rangeText: parts.join(t("NPCAUTOPILOT.Options.Or")), inReach, longRange };
@@ -171,13 +261,16 @@ function usesText(uses) {
  * Who a spell can reach from here: enemies within its range (touch = 5 ft). Spells centred on the caster (a cone,
  * "Self") and spells with no set range list nobody.
  */
-function spellTargets(activity, enemies) {
+function spellTargets(activity, enemies, cond) {
   // Only for spells that hurt someone (an attack, a save, or damage): "In range" means nothing for Mage Armor.
   if ( !["attack", "save", "damage"].includes(activity.type) ) return null;
   const units = activity.range?.units ?? "";
   const reach = units === "touch" ? 5 : (Number(activity.range?.value) || 0);
   if ( !reach || (units === "self") ) return null;
-  return enemies.filter(e => e.distance <= reach).map(e => e.name);
+  const inRange = enemies.filter(e => (e.distance <= reach) && !cond?.charmers.has(e.id));
+  if ( (activity.type !== "attack") || !cond ) return inRange.map(e => e.name);
+  const ranged = activity.attack?.type?.value === "ranged";
+  return inRange.map(e => nameWithEdge(cond, e, { ranged }));
 }
 
 /**
@@ -215,7 +308,7 @@ const LISTED_CONSUMABLES = new Set(["potion", "scroll", "wand", "rod"]);
  * @returns {{action: object[], bonus: object[], reaction: object[], other: object[], slots: object[]}}
  *   Each entry: {itemId, activityId, name, img, kind, level, detail, how, targets: string[]|null, usable, concentration}
  */
-export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
+export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc), cond=conditionState(tokenDoc, enemies)) {
   const actor = tokenDoc.actor;
   const slots = spellSlots(actor);
   const groups = { action: [], bonus: [], reaction: [], other: [], slots };
@@ -254,9 +347,11 @@ export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
       level: isSpell ? Number(item.system.level) || 0 : null,
       detail: describeActivity(activity),
       how: isSpell ? cast.how : usesText(uses),
-      targets: isSpell ? spellTargets(activity, enemies) : null,
+      targets: isSpell ? spellTargets(activity, enemies, cond) : null,
       usable: isSpell ? cast.ok : !spent,
-      concentration: isSpell && item.system.properties?.has("concentration")
+      concentration: isSpell && item.system.properties?.has("concentration"),
+      // Concentration spells end the one it's concentrating on (if any).
+      endsConcentration: isSpell && item.system.properties?.has("concentration") ? cond.concentratingOn : null
     });
   }
   // Spells by level, cantrips first; then features by name.
@@ -265,6 +360,29 @@ export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
       || a.name.localeCompare(b.name));
   }
   return groups;
+}
+
+/* -------------------------------------------- */
+/*  Standard actions                             */
+/* -------------------------------------------- */
+
+/**
+ * The actions anyone can take, for the world's rules version. Keys are dnd5e's CONFIG.DND5E.rules entries, which
+ * point at the right rules page for the version (SRD 5.1 for 2014, the 2024 rules for 2024): the name links to it.
+ * (Attack and casting a spell are the lists above, so they aren't repeated.)
+ */
+const STANDARD_2014 = ["dash", "disengage", "dodge", "help", "hide", "ready", "search", "useanobject"];
+const STANDARD_2024 = ["dash", "disengage", "dodge", "help", "hide", "influence", "ready", "search", "study", "utilize"];
+
+/** @returns {{key: string, uuid: string|null, name: string, text: string}[]} */
+export function standardActions() {
+  const modern = isModern();
+  return (modern ? STANDARD_2024 : STANDARD_2014).map(key => ({
+    key,
+    uuid: CONFIG.DND5E.rules[key] ?? null,
+    name: t(`NPCAUTOPILOT.Std.${key}.Name`),
+    text: t(`NPCAUTOPILOT.Std.${key}.${modern ? "Text2024" : "Text"}`) || t(`NPCAUTOPILOT.Std.${key}.Text`)
+  }));
 }
 
 /* -------------------------------------------- */
@@ -333,11 +451,14 @@ export class PlayerOptions extends ApplicationV2 {
     const tokenDoc = this.tokenDoc;
     if ( !tokenDoc?.actor ) return { empty: true };
     const enemies = visibleEnemies(tokenDoc);
+    const cond = conditionState(tokenDoc, enemies);
     return {
       canUse: tokenDoc.actor.isOwner,
+      cond,
       movement: movementLeft(tokenDoc),
-      attacks: attackOptions(tokenDoc, enemies),
-      turn: turnOptions(tokenDoc, enemies)
+      attacks: attackOptions(tokenDoc, enemies, cond),
+      turn: turnOptions(tokenDoc, enemies, cond),
+      standard: standardActions()
     };
   }
 
@@ -350,6 +471,10 @@ export class PlayerOptions extends ApplicationV2 {
       ? t("NPCAUTOPILOT.Options.MovementLeft", { left: m.left, speed: m.speed, units: m.units })
       : t("NPCAUTOPILOT.Options.Speed", { speed: m.speed, units: m.units });
     const otherSpeeds = m.other.length ? ` <span class="npca-dim">(${esc(m.other.join(", "))})</span>` : "";
+    // Incapacitated (or worse): nothing in the window can be used, only read.
+    const canAct = context.canUse && !context.cond.noActions;
+    const conditions = context.cond.notes.length
+      ? `<ul class="npca-conditions">${context.cond.notes.map(n => `<li>${n}</li>`).join("")}</ul>` : "";
 
     const who = a => {
       if ( a.inReach.length ) return `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Options.CanHit", { names: esc(a.inReach.join(", ")) })}</div>`
@@ -360,7 +485,7 @@ export class PlayerOptions extends ApplicationV2 {
     const attacks = context.attacks.length ? context.attacks.map(a => `
       <li class="npca-option">
         <button type="button" data-action="use" data-item-id="${a.itemId}" data-activity-id="${a.activityId}"
-          ${context.canUse ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
+          ${canAct ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
           <img src="${esc(a.img ?? "icons/svg/sword.svg")}" alt="">
           <span class="npca-name">${esc(a.name)}</span>
         </button>
@@ -370,14 +495,16 @@ export class PlayerOptions extends ApplicationV2 {
 
     // Spells, features, potions: one row each, greyed out when it can't be used now (no slot, no uses left).
     const row = o => {
-      const tags = [o.how, o.concentration ? t("NPCAUTOPILOT.Options.Concentration") : ""].filter(Boolean).join(" · ");
+      const conc = o.endsConcentration ? t("NPCAUTOPILOT.Options.EndsConcentration", { name: o.endsConcentration })
+        : (o.concentration ? t("NPCAUTOPILOT.Options.Concentration") : "");
+      const tags = [o.how, conc].filter(Boolean).join(" · ");
       const targets = (o.targets === null) ? ""
         : (o.targets.length ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Options.InRange", { names: esc(o.targets.join(", ")) })}</div>`
           : `<div class="npca-who npca-dim">${t("NPCAUTOPILOT.Options.NobodyInRange")}</div>`);
       return `
       <li class="npca-option${o.usable ? "" : " npca-spent"}">
         <button type="button" data-action="use" data-item-id="${o.itemId}" data-activity-id="${o.activityId}"
-          ${context.canUse && o.usable ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
+          ${canAct && o.usable ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
           <img src="${esc(o.img ?? "icons/svg/book.svg")}" alt="">
           <span class="npca-name">${esc(o.name)}</span>
           ${tags ? `<span class="npca-tag">${esc(tags)}</span>` : ""}
@@ -392,7 +519,17 @@ export class PlayerOptions extends ApplicationV2 {
     const slots = turn.slots.length ? `<div class="npca-slots"><i class="fa-solid fa-wand-sparkles"></i> ${t("NPCAUTOPILOT.Options.Slots")}: `
       + turn.slots.map(s => `<span class="${s.value ? "" : "npca-dim"}">${esc(s.label)} ${s.value}/${s.max}</span>`).join(", ") + `</div>` : "";
 
+    // Standard actions: the name links to the rules page (Foundry opens content links wherever they are).
+    const standard = context.standard.map(a => `
+      <li class="npca-std${canAct ? "" : " npca-spent"}">
+        ${a.uuid ? `<a class="content-link" draggable="true" data-link data-uuid="${esc(a.uuid)}" data-type="JournalEntryPage"
+          data-tooltip="${t("NPCAUTOPILOT.Options.RulesHint")}"><i class="fa-solid fa-book-section" inert></i>${esc(a.name)}</a>`
+          : `<strong>${esc(a.name)}</strong>`}
+        <span class="npca-std-text">${esc(a.text)}</span>
+      </li>`).join("");
+
     return `
+      ${conditions}
       <div class="npca-move"><i class="fa-solid fa-person-walking"></i> ${move}${otherSpeeds}</div>
       ${slots}
       <h3>${t("NPCAUTOPILOT.Options.Attacks")}</h3>
@@ -400,7 +537,9 @@ export class PlayerOptions extends ApplicationV2 {
       ${section("Actions", turn.action)}
       ${section("BonusActions", turn.bonus)}
       ${section("Reactions", turn.reaction)}
-      ${section("Other", turn.other)}`;
+      ${section("Other", turn.other)}
+      <h3>${t("NPCAUTOPILOT.Options.Standard")}</h3>
+      <ul class="npca-list npca-std-list">${standard}</ul>`;
   }
 
   /** @override */

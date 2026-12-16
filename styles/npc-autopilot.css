@@ -64,3 +64,8 @@
 .npca-options .npca-tag { margin-left: auto; font-size: 0.85em; opacity: 0.8; white-space: nowrap; }
 .npca-options .npca-spent { opacity: 0.5; }
 .npca-options .npca-slots { font-size: 0.95em; }
+.npca-options .npca-conditions { margin: 0 0 4px; padding: 4px 8px 4px 22px; border: 1px solid var(--color-level-warning, #b26a00); border-radius: 4px; font-size: 0.9em; }
+.npca-options .npca-std-list { gap: 3px; }
+.npca-options .npca-std { font-size: 0.9em; }
+.npca-options .npca-std .content-link { margin-right: 4px; }
+.npca-options .npca-std-text { opacity: 0.8; }
