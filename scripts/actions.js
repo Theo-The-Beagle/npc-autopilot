@@ -135,6 +135,20 @@ export function attackMode(attack, distance, { lineOfSight=true, enemyAdjacent=f
  *                                   doesn't burn its best slot on a small hit (0 for cantrips and at-will spells).
  */
 
+/**
+ * Lasting areas (Spirit Guardians, Moonbeam, Cloud of Daggers) are concentration spells whose damage comes later,
+ * when a creature enters the area or starts (or ends) its turn there, for as long as concentration holds. Nothing
+ * is rolled when they're cast, so they're worth their damage a round times this many rounds: more than one round,
+ * but not many, since enemies walk out and concentration breaks.
+ */
+export const LASTING_ROUNDS = 1.5;
+
+/**
+ * Spells that let the caster leave chosen creatures out of the area (Spirit Guardians: "you can designate any
+ * number of creatures you can see to be unaffected by it"), so allies standing in it don't matter.
+ */
+const CHOOSES_WHO = new Set(["spirit-guardians"]);
+
 /** What a spell slot or daily use of that level costs when scoring (level 1: 1.2, 2: 4.8, 3: 10.8...). */
 export function slotCost(level) {
   return level > 0 ? 1.2 * level * level : 0;
@@ -157,6 +171,10 @@ export function slotCost(level) {
  */
 export function listSpells(actor) {
   const out = [];
+  // Already concentrating? Casting another concentration spell would end the running one (dnd5e ends it without
+  // asking when it's cast with no dialog), and the running one is usually still doing its job. So while it holds,
+  // only spells without concentration are offered. When it ends, they come back.
+  const concentrating = (actor.concentration?.effects?.size ?? 0) > 0;
   const slots = actor.system.spells ?? {};
   // 2024: cast activity for each cached spell copy.
   const casts = new Map(); // cached spell item id -> cast activity
@@ -174,6 +192,8 @@ export function listSpells(actor) {
     if ( !cast && item.getFlag("dnd5e", "cachedFor") ) continue; // A cached copy whose cast activity is gone.
     const baseLevel = Number(item.system.level) || 0;
     const method = item.system.method ?? "spell";
+    const needsConcentration = !!item.system.properties?.has("concentration");
+    if ( needsConcentration && concentrating ) continue;
 
     // Which levels can it cast this at, and what does each spend?
     const levels = []; // {level, slot}
@@ -204,9 +224,9 @@ export function listSpells(actor) {
       // Area spells (Fireball, Cone of Cold) come back with `area` set; the planner places them (areas.js).
       const area = readArea(activity);
       if ( activity.target?.template?.type && (!area || (activity.type === "attack")) ) continue;
-      // Concentration areas (Spirit Guardians, Moonbeam) hurt creatures on later turns, not when cast: they aren't a
-      // one-off attack, so they're left to the GM for now.
-      if ( area && item.system.properties?.has("concentration") ) continue;
+      // Concentration areas (Spirit Guardians, Moonbeam) hurt creatures on later turns, not when cast: "lasting".
+      // The autopilot casts them and places the area; their damage is rolled from the spell's card when it happens.
+      const lasting = !!area && needsConcentration;
       // Only spells aimed at a foe: not "willing creatures" or "self" (Dimension Door's damage is to the caster).
       if ( ["self", "willing", "ally"].includes(activity.target?.affects?.type) ) continue;
       // Spells whose damage only happens in special cases, which would look like a big sure hit here.
@@ -261,10 +281,12 @@ export function listSpells(actor) {
           quantity: 1,
           needsAdvantage: false,
           avgDamage: avg * darts,
+          lasting,
+          choosesWho: lasting && CHOOSES_WHO.has(item.system.identifier),
           spell: {
             level, baseLevel, slot, scaling,
             castItemId: cast?.item.id ?? null, castActivityId: cast?.id ?? null,
-            concentration: !!item.system.properties?.has("concentration"),
+            concentration: needsConcentration,
             cost: (slot || daily) ? slotCost(level) : 0
           }
         });

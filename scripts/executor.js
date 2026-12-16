@@ -470,6 +470,41 @@ async function applyRolledDamage(state, targetDoc, rolled, damageMessage, multip
 }
 
 /* -------------------------------------------- */
+/*  Recharge                                     */
+/* -------------------------------------------- */
+
+/**
+ * Roll recharge for the creature's spent "Recharge 5-6" abilities (a dragon's breath), as at the start of its turn.
+ *
+ * dnd5e can do this itself (its "Auto Recharge" setting), but in many worlds it's off and the GM rolls by hand from
+ * the sheet. When the autopilot plays the turn, nobody is at the sheet, so the module rolls it, if its own
+ * "Roll recharge" setting is on, and only when dnd5e's setting is off (so it's never rolled twice). The roll is
+ * dnd5e's own: UsesField#rollRecharge, the same as the sheet's recharge button (1d6 against the recharge number,
+ * a chat message, and the use restored on a success).
+ * @param {Actor5e} actor
+ * @returns {Promise<string[]>}  Names of the abilities that came back.
+ */
+export async function rollRecharges(actor) {
+  if ( !game.settings.get(MODULE_ID, "rollRecharge") ) return [];
+  if ( (game.settings.get("dnd5e", "autoRecharge") ?? "no") !== "no" ) return []; // dnd5e does it already.
+  const back = [];
+  const isRecharge = uses => (uses?.recovery ?? []).some(r => r.period === "recharge") && (uses.spent > 0);
+  for ( const item of actor.items ) {
+    if ( isRecharge(item.system.uses) ) {
+      const result = await item.system.uses.rollRecharge({ apply: true });
+      if ( result?.[0]?.isSuccess ) back.push(item.name);
+    }
+    // Some features recharge per activity rather than per item.
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( !isRecharge(activity.uses) ) continue;
+      const result = await activity.uses.rollRecharge({ apply: true });
+      if ( result?.[0]?.isSuccess ) back.push(activity.name || item.name);
+    }
+  }
+  return back;
+}
+
+/* -------------------------------------------- */
 /*  Areas: Fireball, a breath weapon             */
 /* -------------------------------------------- */
 
@@ -521,9 +556,25 @@ async function playArea(state, plan, result, delay) {
 
     // ---- 2. Place the template ------------------------------------------------------------------------------------
     const region = await placeTemplate(state, activity, area);
-    result.area = { name: area.name, regionId: region?.id ?? null, caught: area.caught.map(c => c.name) };
+    result.area = { name: area.name, regionId: region?.id ?? null, caught: area.caught.map(c => c.name),
+      lasting: !!area.lasting };
     await step(state, delay);
     if ( !state.live ) return stopped();
+
+    // ---- Lasting areas (Spirit Guardians, Moonbeam): nothing more to roll now ---------------------------------
+    // Their damage comes when a creature enters the area or starts its turn there, and the GM rolls it from the
+    // spell's chat card at that moment (the same as when a GM casts it by hand). The area belongs to the
+    // concentration: dnd5e removes a concentration effect's "dependents" when it ends (ActiveEffect5e
+    // #getDependents reads flags.dnd5e.dependents, [{uuid}]), so the area goes away when concentration breaks.
+    if ( area.lasting ) {
+      const effect = tokenDoc.actor.effects.get(usage.message?.system?.concentration)
+        ?? usage.effects?.find(e => e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING));
+      if ( effect && region ) {
+        const dependents = effect.getFlag("dnd5e", "dependents") ?? [];
+        await effect.setFlag("dnd5e", "dependents", [...dependents, { uuid: region.uuid }]);
+      }
+      return result;
+    }
 
     // ---- 3. Damage, once for everyone ---------------------------------------------------------------------------
     const linked = { data: { system: { origin: usage.message?.id } } };

@@ -12,7 +12,7 @@ import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
-import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave, clearTemplates } from "./executor.js";
+import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave, clearTemplates, rollRecharges } from "./executor.js";
 import { postCard, updateCard, STATUS } from "./approval-card.js";
 
 /* -------------------------------------------- */
@@ -95,6 +95,11 @@ async function startTurn(combat, combatant) {
   // A short pause so start-of-turn effects from dnd5e and other modules (Combat Booster etc.) settle first.
   await wait(300);
   await waitWhilePaused(state); // Game paused: hold the turn until it's unpaused.
+  if ( !state.live ) return;
+
+  // Start of its turn: roll recharge for a spent breath weapon (and the like) before planning, so the plan knows
+  // whether it's back. (Once per turn: the "acted this round" flag above stops a second roll.)
+  await rollRecharges(tokenDoc.actor);
   if ( !state.live ) return;
 
   const plan = buildPlan(tokenDoc, combat);

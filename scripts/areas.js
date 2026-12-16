@@ -19,7 +19,7 @@
  */
 import { MODULE_ID } from "./constants.js";
 import { areEnemies, isDowned, isDown } from "./snapshot.js";
-import { saveFailChance } from "./actions.js";
+import { saveFailChance, LASTING_ROUNDS } from "./actions.js";
 
 /* -------------------------------------------- */
 /*  Who's where                                  */
@@ -167,6 +167,9 @@ function rangeFeet(snap, a, b) {
  * @param {object} opts      {band, downedValue}
  */
 export function prepareArea(snap, area, { band, downedValue }) {
+  // Lasting areas (concentration): worth a round and a half of damage, but none of it lands this turn, so no
+  // bonus for finishing anyone off.
+  const rounds = area.lasting ? LASTING_ROUNDS : 1;
   const share = (actor, downed) => {
     if ( !area.save ) return { land: 1, share: 1, fail: 1 };
     const fail = saveFailChance(actor, area.save.ability, area.save.dc, { downed });
@@ -179,11 +182,12 @@ export function prepareArea(snap, area, { band, downedValue }) {
     // Damage counts up to its HP (overkill isn't worth more); finishing it off is worth a bit extra. A downed
     // character (only a target with "Attack downed characters" on): a failed death save if any damage lands.
     const worth = e.downed ? downedValue * s.land
-      : Math.min(dmg, Math.max(1, e.hp)) + (((band !== "low") && (dmg >= e.hp)) ? 4 : 0);
+      : Math.min(dmg * rounds, Math.max(1, e.hp)) + (((band !== "low") && !area.lasting && (dmg >= e.hp)) ? 4 : 0);
     return { id: e.id, name: e.name, points: footprint(e.tokenDoc), worth, damage: Math.min(dmg, e.hp), fail: s.fail,
       enemy: e };
   });
-  const others = bystanders(snap).map(b => {
+  // Spirit Guardians and the like: the caster leaves its allies out, so they aren't bystanders.
+  const others = area.choosesWho ? [] : bystanders(snap).map(b => {
     const s = share(b.tokenDoc.actor, b.downed);
     return { ...b, harm: b.downed ? downedValue * s.land : Math.min(area.avgDamage * s.share, Math.max(1, b.hp)) };
   });

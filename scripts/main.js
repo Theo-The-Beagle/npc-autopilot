@@ -86,6 +86,16 @@ Hooks.once("init", () => {
     default: false
   });
 
+  // Roll recharge (Recharge 5-6) at the start of an autopiloted NPC's turn, when dnd5e's own Auto Recharge is off.
+  game.settings.register(MODULE_ID, "rollRecharge", {
+    name: "NPCAUTOPILOT.Settings.RollRecharge.Name",
+    hint: "NPCAUTOPILOT.Settings.RollRecharge.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
   game.settings.register(MODULE_ID, "digitalDice", {
     name: "NPCAUTOPILOT.Settings.DigitalDice.Name",
     hint: "NPCAUTOPILOT.Settings.DigitalDice.Hint",

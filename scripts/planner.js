@@ -631,6 +631,7 @@ function finish(plan, choice, snap, ctx) {
       area: {
         itemId: o.itemId, activityId: o.activityId, name: o.name, key: o.key,
         spell: o.spell ?? null, recharge: !!o.recharge, save: o.save ?? null, autoHit: !!o.autoHit,
+        lasting: !!o.lasting, // A concentration area: placed now, its damage rolled later (see executor playArea).
         shapeLabel: o.area.label, shape: o.area.shape,
         // Foundry 14 region shape data, exactly as it will be placed (see areas.js regionShapeData).
         region: regionShapeData(placed.shape, snap.self.tokenDoc, choice.space.point),

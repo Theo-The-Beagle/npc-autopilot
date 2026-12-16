@@ -168,7 +168,15 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
     if ( spent ) expect += " " + (spent.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
       : spent.slot ? t("NPCAUTOPILOT.Card.UsesSlot", { level: spent.level }) : t("NPCAUTOPILOT.Card.UsesDaily"));
   }
-  if ( plan.kind === "area" ) {
+  if ( (plan.kind === "area") && plan.area.lasting ) {
+    // A concentration area: no damage now; the GM rolls it from the spell's card as creatures enter or start there.
+    const a = plan.area;
+    expect = t("NPCAUTOPILOT.Card.ExpectLasting", { damage: plan.expected,
+      save: a.save ? t("NPCAUTOPILOT.Card.LastingSave", { ability: abilityName(a.save.ability), dc: a.save.dc }) : "" });
+    if ( a.spell?.slot ) expect += " " + (a.spell.slot === "pact" ? t("NPCAUTOPILOT.Card.UsesPact")
+      : t("NPCAUTOPILOT.Card.UsesSlot", { level: a.spell.level }));
+    else if ( a.spell?.cost ) expect += " " + t("NPCAUTOPILOT.Card.UsesDaily");
+  } else if ( plan.kind === "area" ) {
     const a = plan.area;
     const odds = a.caught.map(c => (c.fail === null ? esc(c.name) : `${esc(c.name)} ${c.fail}%`)).join(", ");
     expect = a.save
@@ -277,6 +285,7 @@ function describeResult(result, plan, units) {
   if ( result.disengaged ) parts.push(t("NPCAUTOPILOT.Log.Disengaged", { feature: esc(result.disengaged) }));
   if ( result.fleeAction ) parts.push(t(result.fleeAction === "dash" ? "NPCAUTOPILOT.Log.Dashed" : "NPCAUTOPILOT.Log.DisengagedAction"));
   if ( result.moved ) parts.push(t("NPCAUTOPILOT.Log.Moved", { distance: result.moved, units }));
+  if ( result.area?.lasting ) parts.push(t("NPCAUTOPILOT.Log.Lasting", { area: `<strong>${esc(result.area.name)}</strong>` }));
   for ( const a of result.attacks ?? [] ) {
     if ( !a.attacked ) continue;
     const outcome = !a.hit ? t("NPCAUTOPILOT.Log.Miss")

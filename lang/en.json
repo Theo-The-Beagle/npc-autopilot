@@ -63,6 +63,10 @@
       "RollGMSaves": {
         "Name": "Roll saves for the GM's creatures",
         "Hint": "When an NPC's save spell targets a creature no player owns (an allied NPC, say), roll its saving throw straight away, digitally. Off (default): the turn waits for you to roll it however you like, manual dice included. Players' saves are never rolled by the module: they always roll their own, and you can roll for an absent player yourself."
+      },
+      "RollRecharge": {
+        "Name": "Roll recharge at the start of its turn",
+        "Hint": "When the autopilot plays an NPC's turn, roll recharge first for its spent abilities (Recharge 5-6, like a dragon's breath), with dnd5e's own recharge roll. Only when dnd5e's \"Auto Recharge\" setting is off, so it's never rolled twice. NPCs the autopilot isn't playing are left to you."
       }
     },
     "Reason": {
@@ -117,7 +121,9 @@
       "ExpectAreaHalf": "Expect about {damage} damage in all ({ability} save DC {dc}, chance each fails: {odds}; half damage on a save).",
       "ExpectAreaNoSave": "Expect about {damage} damage in all (no save).",
       "UsesRecharge": "Uses its charge (it must recharge before it can use it again).",
-      "ShowArea": "Show area"
+      "ShowArea": "Show area",
+      "ExpectLasting": "Concentration: the area stays while it concentrates, about {damage} damage a round to the creatures in it now{save}. Nothing is rolled yet: roll its damage from the spell's card when a creature enters the area or starts its turn there.",
+      "LastingSave": " ({ability} save DC {dc})"
     },
     "Status": {
       "running": "Playing…",
@@ -160,7 +166,8 @@
       "SaveNone": "saved: no damage",
       "Applied": "(applied)",
       "SaveNoAnswer": "No saving throw came in before the turn ended, so no damage was applied: apply it from the damage card if needed.",
-      "SaveAuto": " (fails automatically)"
+      "SaveAuto": " (fails automatically)",
+      "Lasting": "{area} is up and stays while it concentrates. Roll its damage from the spell's card when a creature enters it or starts its turn there."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
