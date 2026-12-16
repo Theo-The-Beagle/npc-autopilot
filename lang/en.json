@@ -125,7 +125,7 @@
       "Dashed": "Took the Dash action.",
       "StoodUp": "Stood up.",
       "DeathFailures": "{target}: {count} failed death save(s) added.",
-      "Died": "{target} has died (three failed death saves).",
+      "Died": "{target} has died.",
       "DeathSaveManual": "{target} was at 0 HP: add the failed death saves (one per hit, two on a critical hit)."
     },
     "Why": {
