@@ -230,7 +230,9 @@ export async function executePlan(state, plan) {
   // ---- 2. Re-check from where it actually ended up ----------------------------------------------------------
   // Terrain or a blocking creature may have stopped it short. Plan again against the same target, attacking only
   // from this spot, to see whether it can still attack and with what.
-  let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true });
+  // The same choice the card showed (Next option may have picked one that isn't the planner's first), and only
+  // single-target attacks: an area spell can't take over half-way through.
+  let now = buildPlan(tokenDoc, combat, { targetId: plan.targetId, stayPut: true, choice: plan.choice, attacksOnly: true });
   if ( now.kind !== "attack" ) return { ...result, note: "NPCAUTOPILOT.Log.FellShort" };
 
   const previousTargets = Array.from(game.user.targets).map(t => t.id);
@@ -251,7 +253,7 @@ export async function executePlan(state, plan) {
 
       // Target down (or gone)? Find the best enemy it can still hit from here, keeping the same weapon if it can.
       if ( !targetDoc?.actor || (Number(targetDoc.actor.system.attributes?.hp?.value) <= 0) ) {
-        const next = buildPlan(tokenDoc, combat, { stayPut: true });
+        const next = buildPlan(tokenDoc, combat, { stayPut: true, attacksOnly: true });
         if ( next.kind !== "attack" ) break;
         targetId = next.targetId;
         targetDoc = tokenDoc.parent.tokens.get(targetId);

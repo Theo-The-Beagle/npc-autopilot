@@ -73,7 +73,8 @@ export function intBand(int) {
  * @param {boolean} [options.skipFlee]  Don't consider retreating (Next option on a retreat card).
  * @returns {object}                    The plan (see makePlan for its fields).
  */
-export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false }={}) {
+export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false,
+  attacksOnly=false }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -113,7 +114,8 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   const everything = [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
   if ( !everything.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
   const attacks = everything.filter(a => !a.area);
-  const areas = everything.filter(a => a.area);
+  // attacksOnly: re-checking a single-target plan mid-turn (executor), which mustn't turn into an area spell.
+  const areas = attacksOnly ? [] : everything.filter(a => a.area);
   if ( !snap.enemies.length ) {
     return { ...plan, reason: snap.enemiesDown ? "NPCAUTOPILOT.Reason.AllDown" : "NPCAUTOPILOT.Reason.NoEnemies" };
   }

@@ -232,9 +232,11 @@ export async function onCardAction(message, action, targetId) {
         await updateCard(message.id, { status: STATUS.HANDBACK });
         break;
       case "skip":
-        state.stop("skip");
+        // Nothing is running for a waiting card, so end the turn first (endTurn only moves the tracker on while
+        // the turn is still live), then mark this turn stopped.
         await updateCard(message.id, { status: STATUS.SKIPPED });
         await endTurn(state);
+        state.stop("skip");
         break;
     }
   } catch ( err ) {
