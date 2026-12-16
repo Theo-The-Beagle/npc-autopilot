@@ -557,7 +557,10 @@ async function playArea(state, plan, result, delay) {
     if ( !state.live ) return stopped();
 
     // ---- 2. Place the template ------------------------------------------------------------------------------------
-    const region = await placeTemplate(state, activity, area);
+    // A lasting area belongs to the concentration the cast just started (dnd5e put its id on the usage message).
+    const concentration = area.lasting ? (tokenDoc.actor.effects.get(usage.message?.system?.concentration)
+      ?? usage.effects?.find(e => e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING)) ?? null) : null;
+    const region = await placeTemplate(state, activity, area, concentration);
     result.area = { name: area.name, regionId: region?.id ?? null, caught: area.caught.map(c => c.name),
       lasting: !!area.lasting };
     await step(state, delay);
@@ -565,18 +568,9 @@ async function playArea(state, plan, result, delay) {
 
     // ---- Lasting areas (Spirit Guardians, Moonbeam): nothing more to roll now ---------------------------------
     // Their damage comes when a creature enters the area or starts its turn there, and the GM rolls it from the
-    // spell's chat card at that moment (the same as when a GM casts it by hand). The area belongs to the
-    // concentration: dnd5e removes a concentration effect's "dependents" when it ends (ActiveEffect5e
-    // #getDependents reads flags.dnd5e.dependents, [{uuid}]), so the area goes away when concentration breaks.
-    if ( area.lasting ) {
-      const effect = tokenDoc.actor.effects.get(usage.message?.system?.concentration)
-        ?? usage.effects?.find(e => e.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING));
-      if ( effect && region ) {
-        const dependents = effect.getFlag("dnd5e", "dependents") ?? [];
-        await effect.setFlag("dnd5e", "dependents", [...dependents, { uuid: region.uuid }]);
-      }
-      return result;
-    }
+    // spell's chat card at that moment (the same as when a GM casts it by hand). The area goes when the
+    // concentration ends (removeConcentrationAreas, below).
+    if ( area.lasting ) return result;
 
     // ---- 3. Damage, once for everyone ---------------------------------------------------------------------------
     const linked = { data: { system: { origin: usage.message?.id } } };
@@ -627,7 +621,7 @@ async function playArea(state, plan, result, delay) {
  * are removed again when the autopilot ends the turn; lasting ones stay for the GM.
  * @returns {Promise<RegionDocument|null>}
  */
-async function placeTemplate(state, activity, area) {
+async function placeTemplate(state, activity, area, concentration=null) {
   const scene = state.tokenDoc.parent;
   const item = activity.item;
   const shapes = [foundry.utils.deepClone(area.region)];
@@ -651,7 +645,7 @@ async function placeTemplate(state, activity, area) {
       item: item.uuid,
       origin: activity.getUsageToken?.()?.uuid ?? state.tokenDoc.uuid,
       spellLevel: area.spell?.level ?? item.system.level ?? null
-    }, [MODULE_ID]: { autopilot: true } }
+    }, [MODULE_ID]: { autopilot: true, concentration: concentration?.uuid ?? null } }
   };
   if ( canvas.level?.id ) data.levels = [canvas.level.id];
   // dnd5e.createMeasuredTemplate(activity, regionData): other modules may adjust the data, or stop it (false).
@@ -662,6 +656,22 @@ async function placeTemplate(state, activity, area) {
   const units = item.system.duration?.units;
   if ( region && (!units || (units === "inst")) ) state.templates.push(region.id);
   return region ?? null;
+}
+
+/**
+ * Hook: deleteActiveEffect(effect). When a creature's concentration ends (dropped, broken by damage, or it cast
+ * something else), remove the lasting areas the autopilot placed for it.
+ * (dnd5e removes a concentration's "dependents" itself, but only effects and items on the same creature, not a
+ * scene's regions; so each area remembers its concentration effect in its flags instead.)
+ * @param {ActiveEffect} effect
+ */
+export async function removeConcentrationAreas(effect) {
+  if ( !game.user.isActiveGM ) return;
+  if ( !effect.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING) ) return;
+  for ( const scene of game.scenes ) {
+    const ids = scene.regions.filter(r => r.getFlag(MODULE_ID, "concentration") === effect.uuid).map(r => r.id);
+    if ( ids.length ) await scene.deleteEmbeddedDocuments("Region", ids);
+  }
 }
 
 /**

@@ -13,7 +13,7 @@ import { updateAreaPreview, clearAreaPreview } from "./area-preview.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
-import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage } from "./executor.js";
+import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas } from "./executor.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -199,6 +199,7 @@ Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
 
 // Save spells: the target's saving throw arriving in chat (from the spell card, a sheet, or a roll request).
 Hooks.on("createChatMessage", onSaveMessage);
+Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 
 // "Roll NPC dice digitally": the autopilot's own rolls skip manual dice entry.
 Hooks.on("dnd5e.postRollConfiguration", onPostRollConfiguration);
