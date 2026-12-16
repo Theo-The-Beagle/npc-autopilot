@@ -12,7 +12,7 @@ import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import {
   isSceneOn, setSceneOn, stopOnScene, onCombatTurnChange, onCardAction, onMoveToken, onPreMoveToken, onPreUseActivity
 } from "./turns.js";
-import { runner, onPostRollConfiguration, onPauseGame } from "./executor.js";
+import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage } from "./executor.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -71,6 +71,17 @@ Hooks.once("init", () => {
     config: true,
     type: Boolean,
     default: false
+  });
+
+  // Save spells aimed at a creature no player owns (an allied NPC, say): roll its save straight away. Players'
+  // saves are never rolled by the module, whatever this is set to.
+  game.settings.register(MODULE_ID, "rollGMSaves", {
+    name: "NPCAUTOPILOT.Settings.RollGMSaves.Name",
+    hint: "NPCAUTOPILOT.Settings.RollGMSaves.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
   });
 
   game.settings.register(MODULE_ID, "digitalDice", {
@@ -158,7 +169,7 @@ Hooks.on("deleteCombat", combat => {
   if ( !game.user.isActiveGM ) return;
   for ( const message of game.messages ) {
     const card = message.getFlag(MODULE_ID, FLAGS.CARD);
-    if ( (card?.status === STATUS.PENDING) && (card.plan?.combatId === combat.id) ) {
+    if ( [STATUS.PENDING, STATUS.WAITING].includes(card?.status) && (card.plan?.combatId === combat.id) ) {
       updateCard(message.id, { status: STATUS.STALE });
     }
   }
@@ -169,6 +180,9 @@ Hooks.on("preMoveToken", onPreMoveToken); // The GM's attempt, even one Foundry 
 Hooks.on("moveToken", onMoveToken);
 Hooks.on("pauseGame", onPauseGame);       // Pausing the game pauses an autopilot move under way.
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
+
+// Save spells: the target's saving throw arriving in chat (from the spell card, a sheet, or a roll request).
+Hooks.on("createChatMessage", onSaveMessage);
 
 // "Roll NPC dice digitally": the autopilot's own rolls skip manual dice entry.
 Hooks.on("dnd5e.postRollConfiguration", onPostRollConfiguration);

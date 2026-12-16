@@ -20,6 +20,7 @@ export const STATUS = {
   TAKEN_OVER: "takenover",// The GM moved the token or used one of its actions.
   STOPPED: "stopped",     // The on/off toggle was turned off mid-turn.
   STALE: "stale",         // The combat moved on before anyone pressed a button.
+  WAITING: "waiting",     // A save spell is waiting for the target's saving throw.
   NOTHING: "nothing"      // There was nothing for the autopilot to do.
 };
 
@@ -36,8 +37,8 @@ export const STATUS = {
  * @param {object} [options.result]      From executePlan(), for log cards.
  * @returns {Promise<ChatMessage>}
  */
-export async function postCard(plan, { status=STATUS.PENDING, mode="confirm", result=null }={}) {
-  const card = { plan, status, mode, result };
+export async function postCard(plan, { status=STATUS.PENDING, mode="confirm", result=null, waiting=null }={}) {
+  const card = { plan, status, mode, result, waiting };
   return ChatMessage.implementation.create({
     content: renderCard(card),
     speaker: { alias: t("NPCAUTOPILOT.Title") },
@@ -49,7 +50,7 @@ export async function postCard(plan, { status=STATUS.PENDING, mode="confirm", re
 /**
  * Change an existing card (new plan, new status and/or a result).
  * @param {string} messageId
- * @param {object} changes   Any of {plan, status, result}.
+ * @param {object} changes   Any of {plan, status, result, waiting}.
  */
 export async function updateCard(messageId, changes) {
   const message = game.messages.get(messageId);
@@ -76,8 +77,8 @@ export function bindCardButtons(message, html, onAction) {
   const root = html.querySelector(".npc-autopilot-card");
   if ( !root ) return;
 
-  // Buttons only work for GMs on a card that is still waiting.
-  if ( !game.user.isGM || (card.status !== STATUS.PENDING) ) {
+  // Buttons only work for GMs on a card that is still waiting (for a button, or for a saving throw).
+  if ( !game.user.isGM || ![STATUS.PENDING, STATUS.WAITING].includes(card.status) ) {
     root.querySelectorAll(".npca-buttons, .npca-targets").forEach(el => el.remove());
     return;
   }
@@ -107,7 +108,7 @@ export function bindCardButtons(message, html, onAction) {
  * @param {{plan: object, status: string, mode: string, result: object|null}} card
  * @returns {string}
  */
-export function renderCard({ plan, status, mode, result }) {
+export function renderCard({ plan, status, mode, result, waiting=null }) {
   const esc = foundry.utils.escapeHTML;
   const units = plan.reasonData?.units ?? "ft";
 
@@ -143,8 +144,12 @@ export function renderCard({ plan, status, mode, result }) {
     const odds = plan.attacks.map(a => `${a.chance}%${a.edge === 1 ? ` (${t("NPCAUTOPILOT.Card.Advantage")})`
       : (a.edge === -1 ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : "")}`);
     const first = plan.attacks[0];
-    // Magic Missile and the like always hit: no odds to show, just the damage (and how many darts).
-    expect = first.autoHit
+    // Magic Missile and the like always hit: no odds to show, just the damage (and how many darts). Save spells:
+    // the chance the target fails its save.
+    expect = first.save
+      ? t(first.save.onSave === "half" ? "NPCAUTOPILOT.Card.ExpectSaveHalf" : "NPCAUTOPILOT.Card.ExpectSave",
+        { damage: plan.expected, ability: abilityName(first.save.ability), dc: first.save.dc, fail: first.failChance })
+      : first.autoHit
       ? t("NPCAUTOPILOT.Card.ExpectAutoHit", { damage: plan.expected, darts: first.darts ?? 1 })
       : t("NPCAUTOPILOT.Card.Expect", { damage: plan.expected,
         toHit: first.toHit >= 0 ? `+${first.toHit}` : first.toHit, ac: plan.targetAC, odds: odds.join(", ") });
@@ -174,7 +179,18 @@ export function renderCard({ plan, status, mode, result }) {
         </button>`).join("")}
     </div>`;
 
-  const statusLine = status === STATUS.PENDING ? "" : `<div class="npca-status">${describeStatus(status, result, plan)}</div>`;
+  // Waiting for a saving throw: who and what, plus the GM's buttons to settle it without waiting.
+  const saveButtons = (status === STATUS.WAITING) && waiting ? `
+    <div class="npca-buttons">
+      <button type="button" data-npca="savefailed"><i class="fa-solid fa-xmark"></i> ${t("NPCAUTOPILOT.Card.SaveFailed")}</button>
+      <button type="button" data-npca="savesaved"><i class="fa-solid fa-shield"></i> ${t(waiting.onSave === "half"
+        ? "NPCAUTOPILOT.Card.SaveSavedHalf" : "NPCAUTOPILOT.Card.SaveSavedNone")}</button>
+    </div>` : "";
+  const statusLine = status === STATUS.PENDING ? ""
+    : (status === STATUS.WAITING) && waiting
+      ? `<div class="npca-status"><i class="fa-solid fa-hourglass-half"></i> ${t("NPCAUTOPILOT.Status.WaitingSave",
+        { target: esc(waiting.target), ability: abilityName(waiting.ability), dc: waiting.dc })}</div>`
+      : `<div class="npca-status">${describeStatus(status, result, plan)}</div>`;
   const band = plan.band ? ` · ${t("NPCAUTOPILOT.Card.Int", { int: plan.int })}` : "";
 
   return `
@@ -187,7 +203,13 @@ export function renderCard({ plan, status, mode, result }) {
       ${notes}
       ${status === STATUS.PENDING ? buttons + targets : ""}
       ${statusLine}
+      ${saveButtons}
     </div>`;
+}
+
+/** "Dexterity" for "dex" (dnd5e's own ability names, in the world's language). */
+function abilityName(ability) {
+  return CONFIG.DND5E.abilities[ability]?.label ?? ability;
 }
 
 /**
@@ -233,7 +255,16 @@ function describeResult(result, plan, units) {
     if ( !a.attacked ) continue;
     const outcome = !a.hit ? t("NPCAUTOPILOT.Log.Miss")
       : t(a.applied ? "NPCAUTOPILOT.Log.HitApplied" : "NPCAUTOPILOT.Log.Hit", { damage: a.damage });
-    if ( a.autoHit ) {
+    if ( a.save ) {
+      // "Sacred Flame → Bob: Dexterity save 12 vs DC 13, failed: 9 damage (applied)."
+      const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM")
+        : (a.save.total !== null ? t("NPCAUTOPILOT.Log.SaveRoll", { total: a.save.total, dc: a.save.dc }) : "");
+      const outcomeKey = !a.save.outcome ? null : a.save.outcome === "failed" ? "NPCAUTOPILOT.Log.SaveFailed"
+        : (a.damage ? "NPCAUTOPILOT.Log.SaveHalf" : "NPCAUTOPILOT.Log.SaveNone");
+      if ( outcomeKey ) parts.push(t("NPCAUTOPILOT.Log.Save", { attack: esc(a.name), target: esc(a.targetName ?? ""),
+        ability: abilityName(a.save.ability), how, outcome: t(outcomeKey, { damage: a.damage })
+          + (a.applied ? ` ${t("NPCAUTOPILOT.Log.Applied")}` : "") }));
+    } else if ( a.autoHit ) {
       parts.push(t("NPCAUTOPILOT.Log.AutoHit", { attack: esc(a.name), target: esc(a.targetName ?? ""), outcome,
         darts: a.darts ? t("NPCAUTOPILOT.Log.Darts", { count: a.darts }) : "" }));
     } else {

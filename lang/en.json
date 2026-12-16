@@ -59,6 +59,10 @@
       "AttackDowned": {
         "Name": "Attack downed characters",
         "Hint": "Rules as written, a character at 0 HP can still be attacked: each hit is a failed death save (two on a critical hit, and attacks from within 5 ft are critical hits), and damage of at least their HP maximum kills them. On: NPCs may attack downed characters and the module adds the failed death saves (with \"Apply damage on a hit\" on). Off: NPCs ignore anyone at 0 HP."
+      },
+      "RollGMSaves": {
+        "Name": "Roll saves for the GM's creatures",
+        "Hint": "When an NPC's save spell targets a creature no player owns (an allied NPC, say), roll its saving throw straight away. Off: wait for you to roll it. Players' saves are never rolled by the module: they always roll their own."
       }
     },
     "Reason": {
@@ -101,7 +105,12 @@
       "ExpectAutoHit": "Expect about {damage} damage (always hits, {darts} dart(s)).",
       "UsesSlot": "Uses a level {level} spell slot.",
       "UsesPact": "Uses a pact magic slot.",
-      "UsesDaily": "Uses one of its daily casts."
+      "UsesDaily": "Uses one of its daily casts.",
+      "ExpectSave": "Expect about {damage} damage ({ability} save DC {dc}: {fail}% chance it fails; no damage on a save).",
+      "ExpectSaveHalf": "Expect about {damage} damage ({ability} save DC {dc}: {fail}% chance it fails; half damage on a save).",
+      "SaveFailed": "Failed: full damage",
+      "SaveSavedHalf": "Saved: half damage",
+      "SaveSavedNone": "Saved: no damage"
     },
     "Status": {
       "running": "Playing…",
@@ -111,7 +120,9 @@
       "takenover": "You took over this turn.",
       "stopped": "Stopped: the autopilot was switched off.",
       "stale": "This turn is over.",
-      "nothing": "Nothing to do; turn ended."
+      "nothing": "Nothing to do; turn ended.",
+      "WaitingSave": "Waiting for {target} to roll a {ability} save (DC {dc}). They can roll from the spell's card or their sheet; or settle it here.",
+      "waiting": "Waiting for a saving throw."
     },
     "Log": {
       "Moved": "Moved {distance} {units}.",
@@ -132,7 +143,15 @@
       "Died": "{target} has died.",
       "DeathSaveManual": "{target} was at 0 HP: add the failed death saves (one per hit, two on a critical hit).",
       "AutoHit": "{attack} → {target}{darts}: {outcome}.",
-      "Darts": " ({count} darts)"
+      "Darts": " ({count} darts)",
+      "Save": "{attack} → {target}: {ability} save{how}, {outcome}.",
+      "SaveRoll": " {total} vs DC {dc}",
+      "SaveByGM": " (settled by the GM)",
+      "SaveFailed": "failed: {damage} damage",
+      "SaveHalf": "saved: {damage} damage (half)",
+      "SaveNone": "saved: no damage",
+      "Applied": "(applied)",
+      "SaveNoAnswer": "No saving throw came in before the turn ended, so no damage was applied: apply it from the damage card if needed."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",

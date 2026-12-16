@@ -12,7 +12,7 @@ import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
-import { runner, TurnState, executePlan, endTurn, waitWhilePaused } from "./executor.js";
+import { runner, TurnState, executePlan, endTurn, waitWhilePaused, settleSave } from "./executor.js";
 import { postCard, updateCard, STATUS } from "./approval-card.js";
 
 /* -------------------------------------------- */
@@ -129,7 +129,15 @@ async function runAndLog(state, plan, mode, cardId) {
   }
 
   if ( cardId ) await updateCard(cardId, { plan, status: STATUS.RUNNING });
+  // A save spell waiting on the target's saving throw: say so on the card, with the GM's "Failed" / "Saved"
+  // buttons. In Auto mode there's no card yet, so post one now (the result is written onto it afterwards).
+  state.onWaiting = async waiting => {
+    if ( cardId ) return updateCard(cardId, { plan, status: STATUS.WAITING, waiting });
+    const message = await postCard(plan, { status: STATUS.WAITING, mode, waiting });
+    cardId = state.cardId = message?.id ?? null;
+  };
   const result = await executePlan(state, plan);
+  state.onWaiting = null;
 
   if ( cardId ) await updateCard(cardId, { plan, status: STATUS.DONE, result });
   else if ( game.settings.get(MODULE_ID, "logCards") || result.stopped ) {
@@ -159,6 +167,14 @@ export async function onCardAction(message, action, targetId) {
   const card = message.getFlag(MODULE_ID, FLAGS.CARD);
   const { plan } = card;
   const combat = game.combats.get(plan.combatId);
+
+  // Settling a save from the card ("Failed: full damage" / "Saved"): hand the answer to the waiting turn.
+  if ( ["savefailed", "savesaved"].includes(action) ) {
+    const settled = settleSave(runner.state, { result: action === "savefailed" ? "failed" : "saved", total: null, by: "gm" });
+    // Nobody waiting (the page was reloaded mid-wait, say): the turn is the GM's to finish.
+    if ( !settled ) await updateCard(message.id, { status: STATUS.HANDBACK });
+    return;
+  }
 
   // Is this still that NPC's turn?
   const current = combat && (combat.combatant?.id === plan.combatantId) && (combat.round === plan.round)

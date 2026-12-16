@@ -30,7 +30,7 @@ import { TACTICS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, listSpells, parseMultiattack, findBonusDisengage, attackMode, hitChance } from "./actions.js";
+import { listAttacks, listSpells, parseMultiattack, findBonusDisengage, attackMode, hitChance, saveFailChance } from "./actions.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
 
 /**
@@ -278,21 +278,33 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         const edge = attackEdge(snap.self.conditions, enemy, distance, { rangedDisadvantage: mode.disadvantage,
           fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
         if ( a.needsAdvantage && (edge.edge !== 1) ) continue; // Its extra damage only counts with advantage.
-        // Spells that just deal damage (Magic Missile) always hit, so advantage and disadvantage don't matter.
-        if ( a.autoHit ) {
+        // Spells that just deal damage (Magic Missile) always hit, and save spells don't roll to hit, so advantage
+        // and disadvantage on attack rolls don't matter to either.
+        if ( a.autoHit || a.save ) {
           mode.disadvantage = false;
           edge.edge = 0;
           edge.ours = { advantage: false, disadvantage: false };
           edge.autoCrit = false;
         }
-        const chance = a.autoHit ? 1 : hitChance(a.toHit, enemy.ac, edge.edge);
+        // Save spells: the target's own save bonus against the DC. `chance` is the chance any damage lands (always,
+        // for half damage on a save), and `share` how much of the full damage to expect on average.
+        let chance = a.autoHit ? 1 : hitChance(a.toHit, enemy.ac, edge.edge);
+        let share = 1;
+        let failChance = null;
+        if ( a.save ) {
+          failChance = saveFailChance(enemy.actor, a.save.ability, a.save.dc, { downed: !!enemy.downed });
+          const half = a.save.onSave === "half";
+          chance = half ? 1 : failChance;
+          share = chance ? (failChance + (half ? (1 - failChance) * 0.5 : 0)) / chance : 0;
+        }
         // Against a downed character what counts is failed death saves: one per hit, two on a critical.
-        const crit = edge.autoCrit ? 1 : 0.05 * (edge.edge === 1 ? 2 : 1);
+        const crit = a.save ? 0 : (edge.autoCrit ? 1 : 0.05 * (edge.edge === 1 ? 2 : 1));
         // A spell's damage counts only up to the target's HP: overkill doesn't justify spending a bigger slot.
-        const damageWorth = a.spell ? Math.min(a.avgDamage, Math.max(1, enemy.hp)) : a.avgDamage;
+        const landed = a.avgDamage * share;
+        const damageWorth = a.spell ? Math.min(landed, Math.max(1, enemy.hp)) : landed;
         const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : damageWorth;
         const value = chance * worth * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
-        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage,
+        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, failChance, value, damage: chance * landed,
           failures: enemy.downed ? chance * (1 + (Math.min(crit, chance) / Math.max(chance, 0.01))) : 0 };
       }
       if ( pick ) {
@@ -504,7 +516,8 @@ function finish(plan, choice, snap, ctx) {
       // Only what dnd5e won't add itself goes into the roll (conditions.js); `edge` is the net result shown.
       advantage: c.edge.ours.advantage, disadvantage: c.edge.ours.disadvantage, edge: c.edge.edge,
       toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10,
-      autoHit: !!c.attack.autoHit, darts: c.attack.darts ?? 1, spell: c.attack.spell ?? null
+      autoHit: !!c.attack.autoHit, darts: c.attack.darts ?? 1, spell: c.attack.spell ?? null,
+      save: c.attack.save ?? null, failChance: c.failChance === null ? null : Math.round(c.failChance * 100)
     })),
     expected: Math.round(best.expected * 10) / 10,
     totalCost: plan.moveCost

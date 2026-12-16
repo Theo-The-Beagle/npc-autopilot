@@ -2,8 +2,10 @@
  * Actions: what an NPC can do with its action this turn, read from its dnd5e 6 items.
  *
  *  - listAttacks(actor)        every attack activity it can use as its action (melee, ranged, thrown)
- *  - listSpells(actor)         every spell it can cast right now that attacks or deals damage to one creature, once
- *                              per slot level it could use (upcasting), in the same shape as an attack
+ *  - listSpells(actor)         every spell it can cast right now that attacks, deals damage or forces a save for
+ *                              damage on one creature, once per slot level it could use (upcasting), in the same
+ *                              shape as an attack
+ *  - saveFailChance(...)       the odds a creature fails a saving throw
  *  - parseMultiattack(actor)   its Multiattack feature turned into "slots" (which attacks, how many)
  *  - findBonusDisengage(actor) a bonus action that lets it Disengage (Nimble Escape, Cunning Action)
  *  - attackAt(...)             can a given attack hit a given enemy from a given square, and how well?
@@ -194,7 +196,7 @@ export function listSpells(actor) {
     if ( !levels.length ) continue;
 
     for ( const activity of item.system.activities ?? [] ) {
-      if ( !["attack", "damage"].includes(activity.type) ) continue;
+      if ( !["attack", "damage", "save"].includes(activity.type) ) continue;
       if ( (activity.activation?.type ?? "action") !== "action" ) continue;
       if ( !activity.damage?.parts?.length ) continue;
       // One creature only for now (area spells come with templates).
@@ -209,6 +211,15 @@ export function listSpells(actor) {
       const type = activity.type === "attack"
         ? (activity.attack?.type?.value === "melee" ? "melee" : "ranged")
         : (touch ? "melee" : "ranged");
+      // Save spells (Ray of Frost in 2024 is an attack; Sacred Flame, Toll the Dead, Blight are saves): which save,
+      // the DC (dnd5e works it out from the caster: activity.save.dc.value), and what a success does ("half" or
+      // "none" damage).
+      const save = activity.type === "save" ? {
+        ability: activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0] ?? "dex",
+        dc: Number(activity.save?.dc?.value) || 10,
+        onSave: activity.damage?.onSave === "half" ? "half" : "none"
+      } : null;
+      if ( save && !CONFIG.DND5E.abilities[save.ability] ) continue;
       if ( (type === "ranged") && !range ) continue;
 
       for ( const { level, slot, daily } of levels ) {
@@ -237,6 +248,7 @@ export function listSpells(actor) {
           thrown: false,
           toHit: activity.type === "attack" ? Math.round(averageOf(activity.labels?.toHit)) : null,
           autoHit: activity.type === "damage",
+          save,
           darts,
           quantity: 1,
           needsAdvantage: false,
@@ -252,6 +264,25 @@ export function listSpells(actor) {
     }
   }
   return out;
+}
+
+/**
+ * The chance a creature fails a saving throw: d20 + its save bonus against the DC. Saves have no automatic
+ * success or failure on a 20 or a 1 (both rule sets). Paralyzed, stunned, unconscious and petrified creatures (and
+ * a character at 0 HP, who is unconscious) fail Strength and Dexterity saves automatically.
+ * @param {Actor5e} actor        The creature making the save.
+ * @param {string} ability       "dex", "wis"...
+ * @param {number} dc
+ * @param {object} [options]
+ * @param {boolean} [options.downed]   A character at 0 HP.
+ * @returns {number} 0..1
+ */
+export function saveFailChance(actor, ability, dc, { downed=false }={}) {
+  const helpless = downed || ["paralyzed", "stunned", "unconscious", "petrified"].some(s => actor?.statuses?.has(s));
+  if ( helpless && ["str", "dex"].includes(ability) ) return 1;
+  const bonus = Number(actor?.system.abilities?.[ability]?.save?.value) || 0;
+  // Fails on a d20 roll below DC - bonus: (DC - bonus - 1) of the 20 faces.
+  return Math.clamp((dc - bonus - 1) / 20, 0, 1);
 }
 
 /** Spell identifiers whose damage roll isn't the spell's normal effect (Power Word Kill: only above 100 HP). */

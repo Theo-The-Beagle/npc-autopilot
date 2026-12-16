@@ -7,7 +7,10 @@
  *   3. activity.rollAttack({}, {configure: false}, ...)   roll to hit against the targeted token's AC
  *   4. activity.rollDamage({isCritical}, {configure: false}, ...)      only on a hit
  *   5. actor.applyDamage(...)                             the same maths as dnd5e's own "Apply damage" button
- * No Midi QOL, and no saving throws are ever rolled here: a player's save is always theirs to roll.
+ * Save spells skip 3: damage is rolled, then the autopilot waits for the target's saving throw (waitForSave) and
+ * applies full, half or no damage. No Midi QOL, and a player's save is never rolled here: it's always theirs to
+ * roll (from the spell's chat card, their sheet, or a roll request). Only creatures no player owns can have their
+ * save rolled by the autopilot, and only with the "Roll saves for the GM's creatures" setting on.
  *
  * It also keeps track of the turn in progress (TurnState) so the GM can stop it at any moment:
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
@@ -42,6 +45,8 @@ export class TurnState {
     this.executing = false; // True while we're using the NPC's own activities (so we don't mistake them for the GM's).
     this.cardId = null;     // The approval/log card for this turn.
     this.pausedMove = false; // Set when pausing the game stopped our move part-way (see onPauseGame).
+    this.saveWait = null;   // While waiting for a target's saving throw: what we're waiting for (see waitForSave).
+    this.onWaiting = null;  // Set by turns.js: called to show "waiting for the save" on the card.
   }
 
   /** The Combat document, looked up fresh each time. */
@@ -323,12 +328,17 @@ async function makeAttack(state, attack, targetDoc, delay) {
   entry.ac = ac;
 
   // ---- Roll to hit ----------------------------------------------------------------------------------------------
-  // Spells that just deal damage (Magic Missile) skip this: they always hit, and never crit.
+  // Spells that just deal damage (Magic Missile) skip this: they always hit, and never crit. Save spells skip it
+  // too: the target's saving throw decides instead (after the damage roll, below).
   let attackMode;
   if ( attack.autoHit ) {
     entry.attacked = true;
     entry.hit = true;
     entry.autoHit = true;
+  } else if ( attack.save ) {
+    entry.attacked = true;
+    entry.hit = true; // Until the save says otherwise.
+    entry.save = { ability: attack.save.ability, dc: attack.save.dc, onSave: attack.save.onSave };
   } else {
     // AttackActivity#rollAttack(config, dialog, message) -> D20Roll[]; configure: false skips the dialog.
     // attackMode: dnd5e remembers the last mode used per weapon, so we always say which: "thrown" for a thrown
@@ -385,6 +395,26 @@ async function makeAttack(state, attack, targetDoc, delay) {
   if ( !rolled.length ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
   if ( darts > 1 ) entry.darts = darts;
 
+  // ---- Save spells: wait for the target's saving throw ---------------------------------------------------------
+  // Full damage on a failed save; half (or none) on a success, as the spell says. The GM can also settle it from
+  // the card without waiting. If the turn ends or the GM steps in first, no damage is applied by the autopilot.
+  let multiplier = 1;
+  if ( attack.save ) {
+    const outcome = await waitForSave(state, targetDoc, { ...entry.save, origin: usage.message?.id ?? null,
+      activity: useActivity, attackName: attack.name, entry });
+    entry.save.outcome = outcome?.result ?? null;   // "failed", "saved" or null (no answer)
+    entry.save.total = outcome?.total ?? null;      // the save's roll total, when there was a roll
+    entry.save.by = outcome?.by ?? null;            // "roll" (a real save roll) or "gm" (a card button)
+    if ( !outcome ) return { ...entry, hit: false, note: "NPCAUTOPILOT.Log.SaveNoAnswer",
+      ...(state.live ? {} : { stopped: state.stopReason ?? "turn" }) };
+    multiplier = outcome.result === "failed" ? 1 : (entry.save.onSave === "half" ? 0.5 : 0);
+    if ( !multiplier ) {
+      entry.hit = false;
+      entry.damage = 0;
+      return entry;
+    }
+  }
+
   // ---- Apply damage ---------------------------------------------------------------------------------------------
   // Same as dnd5e's ChatMessage5e#applyChatCardDamage: merge the rolls by damage type, then
   // Actor5e#applyDamage(damages, options) works out resistances, immunities and temp HP.
@@ -393,12 +423,13 @@ async function makeAttack(state, attack, targetDoc, delay) {
     type: r.options.type,
     properties: new Set(r.options.properties ?? [])
   }));
-  entry.damage = damages.reduce((sum, d) => sum + Math.max(0, d.value), 0);
+  // Half damage is rounded down (dnd5e's own "half" button does the same, with a multiplier of 0.5).
+  entry.damage = Math.floor(damages.reduce((sum, d) => sum + Math.max(0, d.value), 0) * multiplier);
 
   if ( game.settings.get(MODULE_ID, "applyDamage") && state.live ) {
     const actor = targetDoc.actor;
     const hpBefore = Number(actor.system.attributes.hp.value) || 0;
-    const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier: 1 }) ?? { multiplier: 1 };
+    const options = damageMessage?.system?.getDamageApplicationOptions?.({ multiplier }) ?? { multiplier };
     // Damage it will really take to its HP, after resistances, immunities and temp HP: Actor5e#calculateDamage,
     // the same sum applyDamage does (worked out first, on a copy, because applyDamage doesn't return it).
     const calc = actor.calculateDamage?.(damages.map(d => ({ ...d, properties: new Set(d.properties) })), { ...options });
@@ -408,6 +439,98 @@ async function makeAttack(state, attack, targetDoc, delay) {
     if ( actor.type === "character" ) await deathSaveFailures(targetDoc, entry, { downed, hpBefore, taken });
   } else if ( downed ) entry.note2 = "NPCAUTOPILOT.Log.DeathSaveManual";
   return entry;
+}
+
+/* -------------------------------------------- */
+/*  Waiting for a saving throw                   */
+/* -------------------------------------------- */
+
+/**
+ * Wait for the target of a save spell to roll its saving throw, and say how it went.
+ *
+ * - A creature a player owns: the player rolls, however they like: the "Dexterity save" button on the spell's chat
+ *   card, their character sheet, or a roll request from the GM (Flash Rolls and the like). The autopilot never
+ *   rolls it for them; it just watches chat for that creature's save of the right ability (onSaveMessage).
+ * - A creature no player owns (the GM's own NPC): rolled straight away if the "Roll saves for the GM's creatures"
+ *   setting is on; otherwise the GM rolls it like any other save.
+ * - Either way the GM can settle it from the approval card ("Failed" / "Saved") without waiting.
+ * Waiting holds the turn: nothing else happens until there's an answer. It gives up (null) if the turn moves on or
+ * the GM takes over.
+ * @param {TurnState} state
+ * @param {TokenDocument} targetDoc
+ * @param {object} info   {ability, dc, onSave, origin, activity, attackName, entry}
+ * @returns {Promise<{result: "failed"|"saved", total: number|null, by: "roll"|"gm"}|null>}
+ */
+export async function waitForSave(state, targetDoc, info) {
+  const actor = targetDoc.actor;
+  if ( !actor ) return null;
+  const wait = { tokenId: targetDoc.id, actorId: actor.id, ability: info.ability, dc: info.dc, since: Date.now(),
+    resolve: null };
+  const promise = new Promise(resolve => wait.resolve = resolve);
+  state.saveWait = wait;
+
+  // Ends the wait early if the turn moves on or is stopped (checked twice a second).
+  const watchdog = setInterval(() => { if ( !state.live ) settleSave(state, null); }, 500);
+
+  try {
+    if ( !actor.hasPlayerOwner && game.settings.get(MODULE_ID, "rollGMSaves") ) {
+      // The GM's own creature: roll its save now, exactly as the spell card's save button would.
+      // Actor5e#rollSavingThrow(config, dialog, message); system.origin links the roll to the spell's card.
+      const speaker = ChatMessage.getSpeaker({ actor, token: targetDoc });
+      const system = { ...(info.activity?.messageSources ?? {}) };
+      if ( info.origin ) system.origin = info.origin;
+      const rolls = await actor.rollSavingThrow({ ability: info.ability, target: info.dc }, { configure: false },
+        { data: { speaker, system } });
+      // onSaveMessage normally catches it; this is a fallback in case the message didn't go through.
+      const roll = rolls?.[0];
+      if ( roll && state.saveWait === wait ) settleSave(state, { result: roll.total >= info.dc ? "saved" : "failed",
+        total: roll.total, by: "roll" });
+    } else if ( state.onWaiting ) {
+      // Show "waiting for Bob's Dexterity save" (with the GM's buttons) on the approval card.
+      await state.onWaiting({ target: targetDoc.name, ability: info.ability, dc: info.dc, onSave: info.onSave,
+        attackName: info.attackName });
+    }
+    return await promise;
+  } finally {
+    clearInterval(watchdog);
+    if ( state.saveWait === wait ) state.saveWait = null;
+  }
+}
+
+/**
+ * Finish the wait with an answer (or null for none). Safe to call more than once: only the first answer counts.
+ * @param {TurnState} state
+ * @param {{result: "failed"|"saved", total: number|null, by: "roll"|"gm"}|null} outcome
+ */
+export function settleSave(state, outcome) {
+  const wait = state?.saveWait;
+  if ( !wait ) return false;
+  state.saveWait = null;
+  wait.resolve(outcome);
+  return true;
+}
+
+/**
+ * Hook: createChatMessage(message). If the autopilot is waiting for a saving throw, is this it?
+ * A dnd5e 6.1.1 save message has type "save", system.ability (the ability rolled) and the speaker of the creature
+ * that rolled. We match the creature (by token, or by actor for a linked character) and the ability; whether it
+ * came from the spell card or anywhere else doesn't matter. Success is the roll's total against the spell's DC.
+ * @param {ChatMessage} message
+ */
+export function onSaveMessage(message) {
+  if ( !game.user.isActiveGM ) return;
+  const state = runner.state;
+  const wait = state?.saveWait;
+  if ( !wait || (message.type !== "save") ) return;
+  if ( message.system?.ability !== wait.ability ) return;
+  const speaker = message.speaker ?? {};
+  const same = (speaker.token === wait.tokenId) || (!speaker.token && (speaker.actor === wait.actorId))
+    || ((speaker.actor === wait.actorId) && (game.actors.get(wait.actorId)?.prototypeToken?.actorLink));
+  if ( !same ) return;
+  if ( (message.timestamp ?? Date.now()) < wait.since - 1000 ) return; // An old save, not this one.
+  const roll = message.rolls?.[0];
+  if ( !roll ) return;
+  settleSave(state, { result: roll.total >= wait.dc ? "saved" : "failed", total: roll.total, by: "roll" });
 }
 
 /**
