@@ -120,6 +120,7 @@ export function renderCard({ plan, status, mode, result }) {
       ? t("NPCAUTOPILOT.Card.MoveAttack", { distance: plan.moveCost, units, target, attack })
       : t("NPCAUTOPILOT.Card.Attack", { target, attack });
     if ( plan.disengage ) line = t("NPCAUTOPILOT.Card.DisengageFirst", { feature: esc(plan.disengage.name) }) + " " + line;
+    if ( plan.standUp ) line = t("NPCAUTOPILOT.Card.StandUp") + " " + line;
   } else if ( plan.kind === "flee" ) {
     const action = plan.fleeAction === "bonus" ? esc(plan.disengage?.name ?? "")
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
@@ -139,7 +140,8 @@ export function renderCard({ plan, status, mode, result }) {
   // ---- The expected result: "Expect about 7 damage. Longbow +4 vs AC 15: 50%, 50%." -------------------------------
   let expect = "";
   if ( plan.kind === "attack" ) {
-    const odds = plan.attacks.map(a => `${a.chance}%${a.disadvantage ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : ""}`);
+    const odds = plan.attacks.map(a => `${a.chance}%${a.edge === 1 ? ` (${t("NPCAUTOPILOT.Card.Advantage")})`
+      : (a.edge === -1 ? ` (${t("NPCAUTOPILOT.Card.Disadvantage")})` : "")}`);
     const first = plan.attacks[0];
     expect = t("NPCAUTOPILOT.Card.Expect", { damage: plan.expected,
       toHit: first.toHit >= 0 ? `+${first.toHit}` : first.toHit, ac: plan.targetAC, odds: odds.join(", ") });
@@ -216,6 +218,7 @@ function describeResult(result, plan, units) {
   if ( !result ) return t("NPCAUTOPILOT.Status.done");
   const esc = foundry.utils.escapeHTML;
   const parts = [];
+  if ( result.stoodUp ) parts.push(t("NPCAUTOPILOT.Log.StoodUp"));
   if ( result.disengaged ) parts.push(t("NPCAUTOPILOT.Log.Disengaged", { feature: esc(result.disengaged) }));
   if ( result.fleeAction ) parts.push(t(result.fleeAction === "dash" ? "NPCAUTOPILOT.Log.Dashed" : "NPCAUTOPILOT.Log.DisengagedAction"));
   if ( result.moved ) parts.push(t("NPCAUTOPILOT.Log.Moved", { distance: result.moved, units }));

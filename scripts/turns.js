@@ -8,7 +8,7 @@
  * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
  * GM and a Claude session, the turn is only ever played once.
  */
-import { MODULE_ID, MODES, FLAGS, CANNOT_ACT, t, wait } from "./constants.js";
+import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
@@ -79,7 +79,7 @@ async function startTurn(combat, combatant) {
   const mode = getMode(tokenDoc);
   if ( mode === MODES.OFF ) return;
   if ( isDown(combatant) ) return;                         // Defeated or at 0 HP.
-  if ( CANNOT_ACT.some(s => combatant.actor.statuses.has(s)) ) return; // Stunned etc.: the GM handles it.
+  // Stunned, asleep etc. are handled by the planner: it posts a card saying why and hands the turn to the GM.
 
   // Already had its turn this round? Going back a turn in the tracker (or back a whole round) lands on NPCs that
   // have already acted; replaying them would give them a second turn. So each combatant remembers the round the

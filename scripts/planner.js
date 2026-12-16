@@ -31,6 +31,7 @@ import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
 import { listAttacks, parseMultiattack, findBonusDisengage, attackMode, hitChance } from "./actions.js";
+import { attackEdge, seesInvisible } from "./conditions.js";
 
 /**
  * Weights for each tactics profile.
@@ -95,6 +96,16 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   if ( !snap ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NotViewed" };
 
   const actor = tokenDoc.actor;
+
+  // ---- Conditions that take the turn out of the autopilot's hands (conditions.js) ------------------------------
+  const cond = snap.self.conditions;
+  if ( cond.cantAct ) {
+    const label = CONFIG.statusEffects.find(e => e.id === cond.cantAct)?.name ?? cond.cantAct;
+    return { ...plan, reason: "NPCAUTOPILOT.Reason.CantAct", reasonData: { condition: game.i18n.localize(label) } };
+  }
+  if ( cond.charmedBy === null ) return { ...plan, reason: "NPCAUTOPILOT.Reason.CharmedUnknown" };
+  if ( cond.frightenedBy === null ) plan.notes.push("NPCAUTOPILOT.Note.FrightenedUnknown");
+
   const attacks = listAttacks(actor);
   if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
   if ( !snap.enemies.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoEnemies" };
@@ -123,8 +134,14 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   }
 
   // ---- Score every (space, target, way of attacking) --------------------------------------------------------------
-  const spaces = stayPut ? reachableSpaces(snap, 0) : reachableSpaces(snap);
-  let targets = snap.enemies;
+  let spaces = stayPut ? reachableSpaces(snap, 0) : reachableSpaces(snap);
+  // Frightened: it can't end any closer to the source of its fear than it starts.
+  if ( cond.frightenedBy?.length ) {
+    const start = { x: tokenDoc.x, y: tokenDoc.y };
+    spaces = spaces.filter(sp => cond.frightenedBy.every(src =>
+      distanceBetween(snap, sp.point, { tokenDoc: src }) >= distanceBetween(snap, start, { tokenDoc: src })));
+  }
+  let targets = snap.enemies.filter(e => !e.charmer); // Charmed: never attacks its charmer.
   if ( targetId ) targets = targets.filter(e => e.id === targetId);
   else if ( ctx.band === "low" ) targets = targets.filter(e => e.id === ctx.nearestId); // Dumb: nearest only.
 
@@ -218,6 +235,12 @@ function spaceInfo(snap, ctx, space) {
     if ( dEnd <= 5 ) info.enemyAdjacent = true;                        // Ranged attacks at disadvantage.
   }
   info.nearAlly = snap.allies.some(a => distanceBetween(snap, space.point, a) <= 5);
+  // Frightened by a creature it can see from here: its attacks have disadvantage.
+  const fear = snap.self.conditions.frightenedBy;
+  if ( fear?.length ) {
+    const centre = doc.getCenterPoint(space.point);
+    info.fearInSight = fear.some(src => src.object && canSeeFrom(snap.self.token, centre, src.object));
+  }
   return info;
 }
 
@@ -246,9 +269,12 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         const mode = attackMode(a, distance, { lineOfSight: needsSight ? sight() : true,
           enemyAdjacent: !!here.enemyAdjacent, only: slot.only });
         if ( !mode ) continue;
-        const chance = hitChance(a.toHit, enemy.ac, mode.disadvantage);
+        // Advantage and disadvantage from range, both creatures' conditions, and the target dodging.
+        const edge = attackEdge(snap.self.conditions, enemy, distance, { rangedDisadvantage: mode.disadvantage,
+          fearInSight: !!here.fearInSight, enemySeesInvisible: seesInvisible(enemy.actor) });
+        const chance = hitChance(a.toHit, enemy.ac, edge.edge);
         const value = chance * a.avgDamage * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
-        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, chance, value, damage: chance * a.avgDamage };
+        if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, value, damage: chance * a.avgDamage };
       }
       if ( pick ) { chosen.push(pick); expected += pick.damage; }
     }
@@ -374,6 +400,14 @@ function movePlan(snap, ctx, approaches, targetId, gmChoice) {
     approach = findApproaches(snap, ctx.longestRange).get(enemy.id) ?? approach;
   }
   if ( !enemy || !approach ) return { kind: "none", reason: "NPCAUTOPILOT.Reason.NoRoute" };
+  // Frightened: no walking up to anyone if it would end closer to the source of its fear.
+  const fear = snap.self.conditions.frightenedBy;
+  if ( fear?.length ) {
+    const start = { x: snap.self.tokenDoc.x, y: snap.self.tokenDoc.y };
+    const closer = fear.some(src => distanceBetween(snap, approach.end, { tokenDoc: src })
+      < distanceBetween(snap, start, { tokenDoc: src }));
+    if ( closer ) approach = { ...approach, waypoints: [], moveCost: 0, end: start };
+  }
   return {
     kind: approach.waypoints.length ? "move" : "none", enemy, approach,
     reason: (gmChoice && targetId) ? "NPCAUTOPILOT.Reason.GMChoiceOutOfReach" : "NPCAUTOPILOT.Reason.OutOfReach"
@@ -390,6 +424,7 @@ function finish(plan, choice, snap, ctx) {
   if ( choice.kind === "move" || (choice.kind === "none") ) {
     const { enemy, approach } = choice;
     return Object.assign(plan, {
+      standUp: !!snap.self.conditions.standing,
       kind: choice.kind, targetId: enemy.id, targetName: enemy.name, targetAC: enemy.ac,
       waypoints: approach.waypoints, moveCost: Math.round(approach.moveCost), totalCost: Math.round(approach.totalCost),
       gmChoice: choice.reason === "NPCAUTOPILOT.Reason.GMChoiceOutOfReach",
@@ -398,6 +433,7 @@ function finish(plan, choice, snap, ctx) {
   }
 
   const route = choice.space.route();
+  plan.standUp = !!snap.self.conditions.standing; // Prone: stand up before moving (half its speed).
   Object.assign(plan, {
     kind: choice.kind,
     waypoints: route.waypoints,
@@ -422,7 +458,9 @@ function finish(plan, choice, snap, ctx) {
     multiattack: best.way.multiattack,   // {itemId, activityId, name} or null for a single attack.
     attacks: best.chosen.map(c => ({
       itemId: c.attack.itemId, activityId: c.attack.activityId, name: c.attack.name,
-      mode: c.mode.mode, disadvantage: c.mode.disadvantage,
+      mode: c.mode.mode,
+      // Only what dnd5e won't add itself goes into the roll (conditions.js); `edge` is the net result shown.
+      advantage: c.edge.ours.advantage, disadvantage: c.edge.ours.disadvantage, edge: c.edge.edge,
       toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10
     })),
     expected: Math.round(best.expected * 10) / 10,

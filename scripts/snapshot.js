@@ -8,6 +8,7 @@
  */
 import { CANNOT_ACT } from "./constants.js";
 import { listAttacks } from "./actions.js";
+import { readSelf } from "./conditions.js";
 
 /** Statuses that stop a creature moving at all. */
 const NO_MOVEMENT = ["grappled", "restrained", ...CANNOT_ACT];
@@ -30,8 +31,16 @@ export function takeSnapshot(tokenDoc, combat) {
   let speed = Number(actor.system.attributes?.movement?.walk) || 0;
   if ( NO_MOVEMENT.some(s => actor.statuses.has(s)) ) speed = 0;
 
+  // Conditions (conditions.js). Prone: standing up costs half its speed, rounded down (both rule sets); at speed 0
+  // it can't stand. Frightened by something we can't place: it stays where it is (it mustn't move closer to the
+  // source, and we can't tell which way that is), and the card tells the GM.
+  const conditions = readSelf(actor, tokenDoc.parent);
+  conditions.standing = conditions.prone && (speed > 0);
+  if ( conditions.standing ) speed -= Math.floor(speed / 2);
+  if ( conditions.frightenedBy === null ) speed = 0;
+
   const hp = actor.system.attributes?.hp ?? {};
-  const self = { tokenDoc, token, actor, speed, name: tokenDoc.name,
+  const self = { tokenDoc, token, actor, speed, name: tokenDoc.name, conditions,
     ac: Number(actor.system.attributes?.ac?.value) || 10,
     hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0,
     int: Number(actor.system.abilities?.int?.value ?? 10) };
@@ -52,7 +61,10 @@ export function takeSnapshot(tokenDoc, combat) {
       if ( areAllies(tokenDoc, other) ) allies.push({ tokenDoc: other, id: other.id, name: other.name });
       continue;
     }
-    if ( !other.object || !canSee(token, other.object) ) continue; // Only what the NPC can actually see.
+    // Only what the NPC can actually see. A blinded creature still knows where (non-hidden, visible) enemies
+    // are by sound, so walls don't hide them from it; it attacks at disadvantage (conditions.js).
+    if ( !other.object ) continue;
+    if ( conditions.blinded ? (other.hidden || other.actor.statuses.has("invisible")) : !canSee(token, other.object) ) continue;
 
     const a = other.actor;
     // How dangerous it is up close: its best melee attack (used for opportunity-attack risk), its reach, and
@@ -74,6 +86,7 @@ export function takeSnapshot(tokenDoc, combat) {
       // Can it act at all? (A stunned PC can't make opportunity attacks or chase.)
       able: !CANNOT_ACT.some(st => a.statuses.has(st)),
       concentrating: a.statuses.has("concentrating"),
+      charmer: !!conditions.charmedBy?.some(t => t.id === other.id), // Charmed by this one: can't attack it.
       caster: isCaster(a)
     });
   }

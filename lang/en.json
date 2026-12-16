@@ -66,7 +66,9 @@
       "NoRoute": "It can't find a way to any enemy it can see.",
       "NotViewed": "Its scene isn't the one on your screen, so it can't plan. View its scene and press Play it, or play it yourself.",
       "NoAttacks": "It has no attack it can use as its action, so this turn is yours (spells come in Stage 3).",
-      "FellShort": "It can't hit anyone from where it stands."
+      "FellShort": "It can't hit anyone from where it stands.",
+      "CantAct": "It's {condition}, so it can't take actions. This turn is yours (saves, effects, ending the turn).",
+      "CharmedUnknown": "It's charmed and the module can't tell by whom, so this turn is yours."
     },
     "Card": {
       "MoveAttack": "Move {distance} {units}, then {attack} at <strong>{target}</strong>.",
@@ -88,7 +90,9 @@
       "Disadvantage": "disadvantage",
       "Thrown": "{name} (thrown)",
       "Int": "Int {int}",
-      "Next": "Next option"
+      "Next": "Next option",
+      "StandUp": "Stand up,",
+      "Advantage": "advantage"
     },
     "Status": {
       "running": "Playing…",
@@ -113,7 +117,8 @@
       "RollFailed": "The roll was cancelled.",
       "Disengaged": "Used {feature} (Disengage).",
       "DisengagedAction": "Took the Disengage action.",
-      "Dashed": "Took the Dash action."
+      "Dashed": "Took the Dash action.",
+      "StoodUp": "Stood up."
     },
     "Why": {
       "Nearest": "{target} is the nearest enemy",
@@ -128,7 +133,8 @@
       "Flee": "it's badly hurt ({hp}/{max} HP), so it pulls back"
     },
     "Note": {
-      "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong."
+      "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",
+      "FrightenedUnknown": "It's frightened and the module can't tell of what, so it stays where it is. Take over if it should move."
     },
     "Chat": {
       "Disengage": "{name} takes the Disengage action.",

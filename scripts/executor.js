@@ -13,7 +13,7 @@
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
  */
 import { MODULE_ID, t, wait } from "./constants.js";
-import { buildPlan } from "./planner.js";
+import { buildPlan, distanceBetween } from "./planner.js";
 
 /* -------------------------------------------- */
 /*  The turn in progress                         */
@@ -132,7 +132,7 @@ export function onPauseGame(paused) {
  * @returns {Promise<object>}
  */
 export async function executePlan(state, plan) {
-  const result = { moved: 0, attacks: [], disengaged: null, fleeAction: null, stopped: null, note: null };
+  const result = { moved: 0, attacks: [], stoodUp: false, disengaged: null, fleeAction: null, stopped: null, note: null };
   const delay = game.settings.get(MODULE_ID, "stepDelay");
   const tokenDoc = state.tokenDoc;
   const combat = state.combat;
@@ -141,7 +141,14 @@ export async function executePlan(state, plan) {
   await waitWhilePaused(state);
   if ( !state.live ) return stopped();
 
-  // ---- 0. Disengage / Dash ---------------------------------------------------------------------------------
+  // ---- 0. Stand up, Disengage / Dash ---------------------------------------------------------------------------
+  // Prone: standing up costs half its speed (the planner already took that off) and ends the condition.
+  if ( plan.standUp && tokenDoc.actor.statuses.has("prone") ) {
+    await tokenDoc.actor.toggleStatusEffect("prone", { active: false });
+    result.stoodUp = true;
+    if ( !state.live ) return stopped();
+    await step(state, delay);
+  }
   if ( plan.disengage ) {
     // A bonus action that includes Disengage (Goblin's Nimble Escape, Cunning Action): use the real feature.
     const activity = tokenDoc.actor.items.get(plan.disengage.itemId)?.system.activities?.get(plan.disengage.activityId);
@@ -270,15 +277,24 @@ async function makeAttack(state, attack, targetDoc, delay) {
   const attackMode = attack.mode === "thrown" ? "thrown" : modes.find(m => !m.startsWith("thrown"));
   const config = {};
   if ( attackMode ) config.attackMode = attackMode;
-  if ( attack.disadvantage ) config.rolls = [{ options: { disadvantage: true } }];
+  // Only `true` values: dnd5e merges these over its own (poisoned...), so a `false` would wipe them out. With both
+  // true the d20 rolls straight, as the rules say.
+  const options = {};
+  if ( attack.advantage ) options.advantage = true;
+  if ( attack.disadvantage ) options.disadvantage = true;
+  if ( attack.advantage || attack.disadvantage ) config.rolls = [{ options }];
   const attackRolls = await activity.rollAttack(config, { configure: false }, foundry.utils.deepClone(linked));
   const roll = attackRolls?.[0];
   if ( !roll ) return { ...entry, note: "NPCAUTOPILOT.Log.RollFailed" };
   entry.attacked = true;
 
   const ac = Number(targetDoc.actor?.system.attributes?.ac?.value) || 10;
-  entry.critical = !!roll.isCritical;
   entry.hit = !roll.isFumble && (roll.isCritical || (roll.total >= ac));
+  // A hit on a paralyzed or unconscious creature from within 5 ft is a critical hit (both rule sets).
+  const helpless = ["paralyzed", "unconscious"].some(st => targetDoc.actor?.statuses.has(st));
+  const close = helpless && (distanceBetween({ grid: tokenDoc.parent.grid, self: { tokenDoc } },
+    { x: tokenDoc.x, y: tokenDoc.y }, { tokenDoc: targetDoc }) <= 5);
+  entry.critical = !!roll.isCritical || (entry.hit && close);
   entry.total = roll.total;
   entry.ac = ac;
   if ( !entry.hit ) return entry;

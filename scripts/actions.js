@@ -102,11 +102,13 @@ export function attackMode(attack, distance, { lineOfSight=true, enemyAdjacent=f
 
 /**
  * Chance to hit: d20 + bonus >= AC, a natural 1 always misses and a natural 20 always hits (5%..95%).
- * With disadvantage, both dice must hit: chance squared.
+ * edge: -1 (or true) disadvantage, both dice must hit: p squared; 1 advantage, either die: 1 - (1 - p) squared.
  */
-export function hitChance(toHit, ac, disadvantage=false) {
+export function hitChance(toHit, ac, edge=0) {
   const p = Math.clamp((21 - (ac - toHit)) / 20, 0.05, 0.95);
-  return disadvantage ? p * p : p;
+  if ( (edge === true) || (edge === -1) ) return p * p;
+  if ( edge === 1 ) return 1 - ((1 - p) * (1 - p));
+  return p;
 }
 
 /**
