@@ -38,7 +38,22 @@ the plan; **Next option** on the card shows the next best.
    - **Auto:** it plays straight away and logs what it did.
 3. If you move the token or use one of its attacks yourself during its turn, the autopilot leaves that turn to you.
 
-Players always roll their own saving throws; the module never rolls one for them. It never plays a creature a player owns.
+Players always roll their own saving throws; the module never rolls one for them. It never plays a creature a player
+owns, unless you switch on **Autopilot for player characters** (below).
+
+## Player options
+
+At the start of a player character's turn, a window opens for its player (and the GM) showing what it can do right
+now: movement left, attacks with to-hit, damage and range and which visible enemies are in reach (with advantage or
+disadvantage), spells it can cast with the slots left, bonus actions, reactions, limited uses, and the standard
+actions for your rules version, linked to their rules. Conditions are explained and grey out what can't be done.
+Clicking an option opens dnd5e's normal dialog and the player rolls. It never shows an enemy's AC or HP.
+Open or close it any time with the list button in the token controls or **Ctrl+Alt+O**.
+
+- **Suggested turn** (off by default): the turn the autopilot would take for the character, at the top of the window.
+- **Autopilot for player characters** (off by default): for absent players or characters you run. A GM-only
+  **Run this turn** button in the window plays the turn like an NPC on Auto, and the robot on the Token HUD can set a
+  character to Confirm or Auto each turn. Players still roll their saves; at 0 HP the turn is always the player's.
 
 ## Settings (Configure Settings → NPC Autopilot)
 
@@ -49,6 +64,10 @@ Players always roll their own saving throws; the module never rolls one for them
 | Log Auto turns in chat | On | GM-only card after each Auto turn |
 | Roll NPC dice digitally | On | If you use manual dice entry, the autopilot's own rolls skip it (your dice setting isn't changed) |
 | Apply damage on a hit | On | Off: the damage card waits for you to apply it |
+| Player options | On | The "what can I do" window at the start of a player character's turn |
+| Player options: suggested turn | Off | Show the autopilot's suggested turn in that window: to the GM only, or to the player too |
+| Autopilot for player characters | Off | Let the GM run a player character's turn (Run this turn, or Confirm/Auto on its token) |
+| Ranged attacks against prone targets: always disadvantage | Off | House rule. Off follows the rules: advantage within 5 ft, disadvantage further away |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
 
 Critical hits use dnd5e's own rules, so the autopilot crits the same way your players do. To change how crits are
