@@ -30,7 +30,9 @@ import { TACTICS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, listSpells, parseMultiattack, findBonusDisengage, attackMode, hitChance, saveFailChance } from "./actions.js";
+import { listAttacks, listSpells, listAreaFeatures, parseMultiattack, findBonusDisengage, attackMode, hitChance,
+  saveFailChance } from "./actions.js";
+import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
 
 /**
@@ -106,9 +108,12 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   if ( cond.charmedBy === null ) return { ...plan, reason: "NPCAUTOPILOT.Reason.CharmedUnknown" };
   if ( cond.frightenedBy === null ) plan.notes.push("NPCAUTOPILOT.Note.FrightenedUnknown");
 
-  // Weapons and natural attacks, then spells it can cast right now (one entry per slot level it could use).
-  const attacks = [...listAttacks(actor), ...listSpells(actor)];
-  if ( !attacks.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
+  // Weapons and natural attacks, spells it can cast right now (one entry per slot level it could use), and area
+  // features like a breath weapon. Areas (Fireball, a cone of fire) are placed separately from the rest.
+  const everything = [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
+  if ( !everything.length ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoAttacks" };
+  const attacks = everything.filter(a => !a.area);
+  const areas = everything.filter(a => a.area);
   if ( !snap.enemies.length ) {
     return { ...plan, reason: snap.enemiesDown ? "NPCAUTOPILOT.Reason.AllDown" : "NPCAUTOPILOT.Reason.NoEnemies" };
   }
@@ -148,31 +153,61 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   if ( targetId ) targets = targets.filter(e => e.id === targetId);
   else if ( ctx.band === "low" ) targets = targets.filter(e => e.id === ctx.nearestId); // Dumb: nearest only.
 
+  // Areas: each option's effect on every enemy and bystander, and (for spells placed at a point) the spots worth
+  // trying, worked out once. A low-Int creature aims at the nearest enemy; the GM's choice must be caught.
+  const areaPrep = areas.map(a => {
+    const prepared = prepareArea(snap, a, { band: ctx.band, downedValue: DOWNED_FAILURE });
+    return { option: a, prepared };
+  });
+  const required = targetId ?? ((ctx.band === "low") ? ctx.nearestId : null);
+  for ( const a of areaPrep ) {
+    a.points = a.option.area.fromSelf ? null : pointCandidates(snap, a.prepared, { band: ctx.band, required });
+  }
+
   const candidates = [];
+  const spaceInfos = [];
   for ( const space of spaces ) {
     const here = spaceInfo(snap, ctx, space);
+    spaceInfos.push(here);
     for ( const enemy of targets ) {
       const best = bestRoutineAt(snap, ctx, here, enemy);
       if ( !best ) continue;
       candidates.push(scoreCandidate(snap, ctx, here, enemy, best));
     }
+    for ( const a of areaPrep ) {
+      const placed = bestAreaAt(snap, a.prepared, here, { band: ctx.band, required, points: a.points });
+      if ( placed ) candidates.push(scoreArea(snap, ctx, here, a, placed));
+    }
   }
 
-  // Keep the best space for each distinct choice (target + way of attacking), then rank them.
+  // Keep the best space for each distinct choice (target + way of attacking, or which area), then rank them. Areas
+  // are checked again with Foundry's own shape and walls before one is offered (verifyArea).
+  const keyOf = c => c.area ? `area|${c.area.option.key}` : `${c.enemy.id}|${c.best.label}`;
   const distinct = new Map();
   for ( const c of candidates ) {
-    const id = `${c.enemy.id}|${c.best.label}`;
-    if ( !distinct.has(id) || (c.score > distinct.get(id).score) ) distinct.set(id, c);
+    const id = keyOf(c);
+    if ( c.area ) {
+      const list = distinct.get(id) ?? [];
+      list.push(c);
+      distinct.set(id, list);
+    } else if ( !distinct.has(id) || (c.score > distinct.get(id).score) ) distinct.set(id, c);
+  }
+  for ( const [id, value] of distinct ) {
+    if ( !Array.isArray(value) ) continue;
+    const ok = verifyArea(snap, ctx, value);
+    if ( ok ) distinct.set(id, ok);
+    else distinct.delete(id);
   }
   const ranked = [...distinct.values()].sort((a, b) => b.score - a.score);
 
   if ( ranked.length ) {
-    let index = choice ? ranked.findIndex(c => `${c.enemy.id}|${c.best.label}` === choice) : -1;
+    let index = choice ? ranked.findIndex(c => keyOf(c) === choice) : -1;
     if ( index < 0 ) index = rank % ranked.length;
     const pick = ranked[index];
     plan.rank = index;
     plan.hasNext = ranked.length > 1;
-    plan.choice = `${pick.enemy.id}|${pick.best.label}`;
+    plan.choice = keyOf(pick);
+    if ( pick.area ) return finish(plan, areaPlan(snap, ctx, pick, { gmChoice: !!gmChoice && !!targetId }), snap, ctx);
     return finish(plan, attackPlan(snap, ctx, pick, { gmChoice: !!gmChoice && (pick.enemy.id === targetId) }), snap, ctx);
   }
 
@@ -365,24 +400,93 @@ function scoreCandidate(snap, ctx, here, enemy, best) {
     else if ( enemy.caster ) { score += 2; why.push({ key: "NPCAUTOPILOT.Why.Caster", data: { target: enemy.name } }); }
   }
 
+  const position = positionTerms(ctx, here);
+  score += position.delta;
+  return { here, enemy, best, score, why, disengage: position.disengage };
+}
+
+/**
+ * The parts of a score that come from where it ends up rather than what it attacks.
+ * @returns {{delta: number, disengage: object|null}}
+ */
+function positionTerms(ctx, here) {
+  const { profile, band } = ctx;
+  let delta = 0;
   // Opportunity attacks: with a bonus-action Disengage (Nimble Escape...) it walks away freely.
   // Low Int creatures barely think about them.
   let disengage = null;
   if ( here.oaRisk > 0 ) {
     if ( ctx.disengage && (band !== "low") ) disengage = ctx.disengage;
-    else score -= here.oaRisk * profile.oaFear * (band === "low" ? 0.3 : 1);
+    else delta -= here.oaRisk * profile.oaFear * (band === "low" ? 0.3 : 1);
   }
 
   // Exposure: profiles that keep away don't want to end where enemies can hit them (Int 6+ think about it).
   if ( (band !== "low") && profile.keepAway ) {
-    score -= profile.keepAway * ((here.threatenedBy * 3) + here.reachableBy);
+    delta -= profile.keepAway * ((here.threatenedBy * 3) + here.reachableBy);
   }
-  if ( profile.allies && here.nearAlly ) score += profile.allies;
+  if ( profile.allies && here.nearAlly ) delta += profile.allies;
 
   // Tie-break: don't wander without reason.
-  score -= here.space.cost * 0.01;
+  delta -= here.space.cost * 0.01;
+  return { delta, disengage };
+}
 
-  return { here, enemy, best, score, why, disengage };
+/* -------------------------------------------- */
+/*  Areas                                        */
+/* -------------------------------------------- */
+
+/**
+ * Score an area placed from one space: the damage it should do to everyone caught (less any harm to bystanders,
+ * for low-Int creatures that don't care), less what it costs (a spell slot), plus where it ends up.
+ */
+function scoreArea(snap, ctx, here, a, placed) {
+  const cost = a.option.spell?.cost ?? a.option.feature?.cost ?? 0;
+  const position = positionTerms(ctx, here);
+  const score = placed.value - cost + position.delta;
+  return { here, area: a, placed, score, disengage: position.disengage };
+}
+
+/**
+ * Of an area option's placements (one per space), take the best that still holds up when checked with Foundry's
+ * own template shape and the walls (verifyPlacement). Only the few best are checked, best first.
+ * @returns {object|null}  The candidate, with `verified` set, or null if none hold up.
+ */
+function verifyArea(snap, ctx, list) {
+  list.sort((x, y) => y.score - x.score);
+  const tried = new Set();
+  for ( const c of list ) {
+    if ( tried.size >= 6 ) break;
+    const key = `${c.here.point.x},${c.here.point.y}|${JSON.stringify(c.placed.shape)}`;
+    if ( tried.has(key) ) continue;
+    tried.add(key);
+    const check = verifyPlacement(snap, c.area.prepared, c.placed.shape, c.here.point);
+    if ( check.blocked ) continue;
+    if ( (ctx.band !== "low") && check.harmed.length ) continue;
+    const caught = c.placed.caught.filter(e => check.caught.includes(e.id));
+    if ( !caught.length ) continue;
+    // Our maths and Foundry's disagree on someone at the very edge: go with Foundry's (who it really catches).
+    const lost = c.placed.caught.length - caught.length;
+    const value = caught.reduce((s, e) => s + e.worth, 0);
+    const expected = caught.reduce((s, e) => s + e.damage, 0);
+    const score = c.score - (c.placed.value - value);
+    return { ...c, placed: { ...c.placed, caught, value, expected }, score, verified: true, lost };
+  }
+  return null;
+}
+
+/** The plan for an area: where it stands, the shape, who it should catch, and why. */
+function areaPlan(snap, ctx, pick, { gmChoice }) {
+  const { here, area, placed, disengage } = pick;
+  const why = [];
+  if ( gmChoice ) why.push({ key: "NPCAUTOPILOT.Why.GMChoice", data: {} });
+  why.push({ key: placed.caught.length > 1 ? "NPCAUTOPILOT.Why.AreaMany" : "NPCAUTOPILOT.Why.AreaOne",
+    data: { count: placed.caught.length, names: placed.caught.map(e => e.name).join(", ") } });
+  if ( ctx.band !== "low" ) why.push({ key: "NPCAUTOPILOT.Why.AreaNoAllies", data: {} });
+  if ( disengage ) why.push({ key: "NPCAUTOPILOT.Why.Disengage", data: { feature: disengage.name } });
+  else if ( here.provokers.length ) {
+    why.push({ key: "NPCAUTOPILOT.Why.Provokes", data: { names: here.provokers.map(e => e.name).join(", ") } });
+  }
+  return { kind: "area", space: here.space, area, placed, why, disengage };
 }
 
 /* -------------------------------------------- */
@@ -502,6 +606,30 @@ function finish(plan, choice, snap, ctx) {
 
   if ( choice.kind === "flee" ) {
     plan.fleeAction = choice.action; // "bonus" (Disengage as a bonus action), "disengage" (its action) or "dash".
+    return plan;
+  }
+
+  if ( choice.kind === "area" ) {
+    const { area, placed } = choice;
+    const o = area.option;
+    const position = { x: route.end?.x ?? choice.space.point.x, y: route.end?.y ?? choice.space.point.y };
+    Object.assign(plan, {
+      targetId: placed.caught[0]?.id ?? null,
+      targetName: placed.caught.map(e => e.name).join(", "),
+      gmChoice: choice.why.some(w => w.key === "NPCAUTOPILOT.Why.GMChoice"),
+      area: {
+        itemId: o.itemId, activityId: o.activityId, name: o.name, key: o.key,
+        spell: o.spell ?? null, recharge: !!o.recharge, save: o.save ?? null, autoHit: !!o.autoHit,
+        shapeLabel: o.area.label, shape: o.area.shape,
+        // Foundry 14 region shape data, exactly as it will be placed (see areas.js regionShapeData).
+        region: regionShapeData(placed.shape, snap.self.tokenDoc, choice.space.point),
+        standAt: position,
+        avgDamage: Math.round(o.avgDamage * 10) / 10,
+        caught: placed.caught.map(e => ({ id: e.id, name: e.name, fail: e.fail === undefined ? null : Math.round(e.fail * 100) }))
+      },
+      expected: Math.round(placed.expected * 10) / 10,
+      totalCost: plan.moveCost
+    });
     return plan;
   }
 

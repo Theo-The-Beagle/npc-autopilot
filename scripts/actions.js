@@ -5,6 +5,8 @@
  *  - listSpells(actor)         every spell it can cast right now that attacks, deals damage or forces a save for
  *                              damage on one creature, once per slot level it could use (upcasting), in the same
  *                              shape as an attack
+ *  - listAreaFeatures(actor)   breath weapons and other area attacks that aren't spells (with uses or a recharge)
+ *  - readArea(activity)        an activity's area of effect (cone, sphere...) in feet, or null
  *  - saveFailChance(...)       the odds a creature fails a saving throw
  *  - parseMultiattack(actor)   its Multiattack feature turned into "slots" (which attacks, how many)
  *  - findBonusDisengage(actor) a bonus action that lets it Disengage (Nimble Escape, Cunning Action)
@@ -199,8 +201,9 @@ export function listSpells(actor) {
       if ( !["attack", "damage", "save"].includes(activity.type) ) continue;
       if ( (activity.activation?.type ?? "action") !== "action" ) continue;
       if ( !activity.damage?.parts?.length ) continue;
-      // One creature only for now (area spells come with templates).
-      if ( activity.target?.template?.type ) continue;
+      // Area spells (Fireball, Cone of Cold) come back with `area` set; the planner places them (areas.js).
+      const area = readArea(activity);
+      if ( activity.target?.template?.type && (!area || (activity.type === "attack")) ) continue;
       // Only spells aimed at a foe: not "willing creatures" or "self" (Dimension Door's damage is to the caster).
       if ( ["self", "willing", "ally"].includes(activity.target?.affects?.type) ) continue;
       // Spells whose damage only happens in special cases, which would look like a big sure hit here.
@@ -220,7 +223,7 @@ export function listSpells(actor) {
         onSave: activity.damage?.onSave === "half" ? "half" : "none"
       } : null;
       if ( save && !CONFIG.DND5E.abilities[save.ability] ) continue;
-      if ( (type === "ranged") && !range ) continue;
+      if ( (type === "ranged") && !range && !area ) continue;
 
       for ( const { level, slot, daily } of levels ) {
         // Upcasting only through slots; a cached 2024 copy already has its fixed level built in.
@@ -249,6 +252,7 @@ export function listSpells(actor) {
           toHit: activity.type === "attack" ? Math.round(averageOf(activity.labels?.toHit)) : null,
           autoHit: activity.type === "damage",
           save,
+          area,
           darts,
           quantity: 1,
           needsAdvantage: false,
@@ -283,6 +287,92 @@ export function saveFailChance(actor, ability, dc, { downed=false }={}) {
   const bonus = Number(actor?.system.abilities?.[ability]?.save?.value) || 0;
   // Fails on a d20 roll below DC - bonus: (DC - bonus - 1) of the 20 faces.
   return Math.clamp((dc - bonus - 1) / 20, 0, 1);
+}
+
+/**
+ * An activity's area of effect, from dnd5e's target.template data, in feet:
+ *   {shape: "circle"|"cone"|"line"|"rect"|"emanation", size, width, fromSelf, range, label}
+ * `size` is the radius (circle, emanation), length (cone, line) or side (rect); `width` a line's width. `fromSelf`:
+ * it starts at the creature (a breath weapon's cone, "Self (15-foot cube)"); otherwise it's placed at a point up to
+ * `range` away (Fireball's sphere). Rings, walls and unknown shapes come back null (not placed by the autopilot).
+ * @param {Activity} activity
+ * @returns {object|null}
+ */
+export function readArea(activity) {
+  const template = activity.target?.template;
+  if ( !template?.type ) return null;
+  // dnd5e maps its area types to template shapes: sphere/cylinder -> circle, cube/square -> rect, line -> ray,
+  // radius -> emanation (around the creature). Walls and rings aren't placed.
+  if ( template.type === "wall" ) return null;
+  const shape = { circle: "circle", cone: "cone", ray: "line", rect: "rect", emanation: "emanation" }[
+    CONFIG.DND5E.areaTargetTypes[template.type]?.template];
+  if ( !shape ) return null;
+  const toFeet = v => {
+    const n = Number(v) || 0;
+    if ( !n ) return 0;
+    const units = template.units || "ft";
+    if ( units === "ft" ) return n;
+    return dnd5e.utils?.convertLength?.(n, units, { to: "ft", legacy: false })?.value ?? 0;
+  };
+  const size = toFeet(template.size);
+  if ( !size ) return null;
+  const units = activity.range?.units;
+  const fromSelf = (shape === "emanation") || ["self", "", undefined, null].includes(units) || !Number(activity.range?.value);
+  if ( (units === "touch") && !["cone", "line"].includes(shape) ) return null;
+  return {
+    shape, size,
+    width: shape === "line" ? (toFeet(template.width) || 5) : 0,
+    fromSelf,
+    range: fromSelf ? 0 : Number(activity.range.value) || 0,
+    label: template.label ?? ""
+  };
+}
+
+/**
+ * Breath weapons and other area attacks that aren't spells: a feature's "save" (or "damage") activity with an area,
+ * used as an action, that has a use left. Recharge abilities (Recharge 5-6) keep their charge in the item's uses:
+ * 1/1 when charged, 0/1 once used (dnd5e rolls the recharge; see "Roll recharge for the autopilot" in step 4).
+ * Same shape as a spell option from listSpells (with `area` and `save`, no `spell`).
+ * @param {Actor5e} actor
+ * @returns {AttackOption[]}
+ */
+export function listAreaFeatures(actor) {
+  const out = [];
+  for ( const item of actor.items ) {
+    if ( item.type === "spell" ) continue;
+    const itemUses = item.system.uses;
+    if ( itemUses?.max && !(itemUses.value > 0) ) continue; // Used up / not recharged.
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( !["save", "damage"].includes(activity.type) ) continue;
+      if ( (activity.activation?.type ?? "action") !== "action" ) continue;
+      if ( activity.canUse === false ) continue;
+      if ( activity.uses?.max && !(activity.uses.value > 0) ) continue;
+      if ( !activity.damage?.parts?.length ) continue;
+      const area = readArea(activity);
+      if ( !area ) continue;
+      const save = activity.type === "save" ? {
+        ability: activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0] ?? "dex",
+        dc: Number(activity.save?.dc?.value) || 10,
+        onSave: activity.damage?.onSave === "half" ? "half" : "none"
+      } : null;
+      if ( save && !CONFIG.DND5E.abilities[save.ability] ) continue;
+      const recharge = (itemUses?.recovery ?? []).some(r => r.period === "recharge");
+      out.push({
+        key: `${item.id}.${activity.id}`,
+        itemId: item.id,
+        activityId: activity.id,
+        name: (!activity.name || (activity.name === item.name) || ["Cast", "Save"].includes(activity.name))
+          ? item.name : `${item.name} (${activity.name})`,
+        type: "ranged", reach: 0, range: area.range || null, long: area.range || null, thrown: false,
+        toHit: null, autoHit: activity.type === "damage", save, area, darts: 1, quantity: 1, needsAdvantage: false,
+        avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0),
+        recharge,
+        // A limited-use feature (not a recharge) costs a little, so it isn't wasted on a scrap.
+        feature: { cost: (itemUses?.max && !recharge) ? 2 : 0 }
+      });
+    }
+  }
+  return out;
 }
 
 /** Spell identifiers whose damage roll isn't the spell's normal effect (Power Word Kill: only above 100 HP). */
