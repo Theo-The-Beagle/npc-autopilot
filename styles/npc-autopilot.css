@@ -61,3 +61,6 @@
 .npca-options .npca-ok { color: var(--color-level-success, #2e7d32); }
 .npca-options .npca-warn { color: var(--color-level-warning, #b26a00); }
 .npca-options .npca-dim, .npca-options .npca-none { opacity: 0.7; }
+.npca-options .npca-tag { margin-left: auto; font-size: 0.85em; opacity: 0.8; white-space: nowrap; }
+.npca-options .npca-spent { opacity: 0.5; }
+.npca-options .npca-slots { font-size: 0.95em; }

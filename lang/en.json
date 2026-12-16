@@ -220,7 +220,23 @@
       "CanHit": "Can hit now: {names}",
       "LongRange": "Long range (disadvantage): {names}",
       "NobodyInReach": "Nobody you can see is in reach or range.",
-      "UseHint": "Use it: the normal dnd5e dialog opens and you roll."
+      "UseHint": "Use it: the normal dnd5e dialog opens and you roll.",
+      "Actions": "Actions",
+      "BonusActions": "Bonus actions",
+      "Reactions": "Reactions",
+      "Other": "Other limited uses",
+      "Slots": "Spell slots",
+      "Pact": "Pact ({level})",
+      "Cantrip": "cantrip",
+      "AtWill": "at will",
+      "SlotFrom": "{level}+ slot",
+      "NoSlots": "no slots left",
+      "Uses": "{value}/{max} uses",
+      "UsesPer": "{value}/{max} per {period}",
+      "SaveDC": "DC {dc} {ability} save",
+      "Concentration": "concentration",
+      "InRange": "In range: {names}",
+      "NobodyInRange": "Nobody you can see is in range."
     }
   }
 }

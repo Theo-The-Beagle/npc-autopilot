@@ -71,9 +71,8 @@ export function visibleEnemies(tokenDoc) {
  * @param {TokenDocument} tokenDoc
  * @returns {object[]} {itemId, activityId, name, img, toHit, damage, rangeText, inReach: string[], longRange: string[]}
  */
-export function attackOptions(tokenDoc) {
+export function attackOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
   const actor = tokenDoc.actor;
-  const enemies = visibleEnemies(tokenDoc);
   const units = tokenDoc.parent?.grid.units ?? "ft";
   return listAttacks(actor).map(a => {
     const item = actor.items.get(a.itemId);
@@ -103,6 +102,165 @@ export function attackOptions(tokenDoc) {
     return { itemId: a.itemId, activityId: a.activityId, name: a.name, img: item?.img, toHit, damage,
       rangeText: parts.join(t("NPCAUTOPILOT.Options.Or")), inReach, longRange };
   });
+}
+
+/* -------------------------------------------- */
+/*  Spells, features and limited uses            */
+/* -------------------------------------------- */
+
+/** When in the turn something is used: dnd5e's activation types the window groups by. */
+const TURN_PARTS = ["action", "bonus", "reaction"];
+
+/**
+ * The spell slots it has, as "1st 2/2, 2nd 1/3, Pact (3rd) 1/2". dnd5e keeps them in actor.system.spells:
+ * spell1...spell9 and pact, each {value, max} (pact also its level).
+ * @param {Actor5e} actor
+ * @returns {{key: string, label: string, value: number, max: number}[]}
+ */
+export function spellSlots(actor) {
+  const out = [];
+  const slots = actor.system.spells ?? {};
+  for ( let l = 1; l <= 9; l++ ) {
+    const s = slots[`spell${l}`];
+    if ( s?.max ) out.push({ key: `spell${l}`, level: l, label: ordinalLevel(l), value: s.value, max: s.max });
+  }
+  if ( slots.pact?.max ) out.push({ key: "pact", level: slots.pact.level,
+    label: t("NPCAUTOPILOT.Options.Pact", { level: ordinalLevel(slots.pact.level) }), value: slots.pact.value, max: slots.pact.max });
+  return out;
+}
+
+/** "1st", "2nd"... with dnd5e's own words. */
+function ordinalLevel(level) {
+  return CONFIG.DND5E.spellLevels[level] ?? `${level}`;
+}
+
+/**
+ * Can it cast this spell right now, and with what? (dnd5e 6.1.1: item.system.method is how it's cast: "spell"
+ * (prepared, using slots), "pact", "innate"/"atwill" (its own uses or none), "ritual"; item.system.prepared is
+ * 0 not prepared, 1 prepared, 2 always prepared.)
+ * @returns {{ok: boolean, how: string}}  `how` says what it spends ("cantrip", "slot", "2/3 a day"...).
+ */
+function castable(actor, item, slots) {
+  const level = Number(item.system.level) || 0;
+  const method = item.system.method ?? "spell";
+  if ( method === "ritual" ) return { ok: false };
+  if ( (method === "spell") && !(Number(item.system.prepared) > 0) && (level > 0) ) return { ok: false };
+  if ( level === 0 ) return { ok: true, how: t("NPCAUTOPILOT.Options.Cantrip") };
+  if ( ["innate", "atwill"].includes(method) ) {
+    const uses = item.system.uses;
+    if ( !uses?.max ) return { ok: true, how: t("NPCAUTOPILOT.Options.AtWill") };
+    return { ok: uses.value > 0, how: usesText(uses) };
+  }
+  // Slots: any slot of its level or higher with one left (or a pact slot high enough).
+  const free = slots.filter(s => (s.value > 0) && (s.level >= level));
+  return { ok: free.length > 0, how: free.length ? t("NPCAUTOPILOT.Options.SlotFrom", { level: ordinalLevel(level) })
+    : t("NPCAUTOPILOT.Options.NoSlots") };
+}
+
+/** "1/1 per short rest", from an item's or activity's uses. */
+function usesText(uses) {
+  if ( !uses?.max ) return "";
+  const period = uses.recovery?.[0]?.period;
+  const label = period ? (CONFIG.DND5E.limitedUsePeriods[period]?.label ?? period) : "";
+  return label ? t("NPCAUTOPILOT.Options.UsesPer", { value: uses.value, max: uses.max, period: label.toLowerCase() })
+    : t("NPCAUTOPILOT.Options.Uses", { value: uses.value, max: uses.max });
+}
+
+/**
+ * Who a spell can reach from here: enemies within its range (touch = 5 ft). Spells centred on the caster (a cone,
+ * "Self") and spells with no set range list nobody.
+ */
+function spellTargets(activity, enemies) {
+  const units = activity.range?.units ?? "";
+  const reach = units === "touch" ? 5 : (Number(activity.range?.value) || 0);
+  if ( !reach || (units === "self") ) return null;
+  return enemies.filter(e => e.distance <= reach).map(e => e.name);
+}
+
+/**
+ * What a spell or feature does, in a few words: "+5 to hit, 1d10 fire" or "DC 13 Dex save, 3d6 fire", plus its
+ * range or area.
+ */
+function describeActivity(activity) {
+  const bits = [];
+  if ( activity.type === "attack" ) bits.push(`${activity.labels?.toHit ?? ""} ${t("NPCAUTOPILOT.Options.ToHit")}`);
+  if ( activity.type === "save" ) {
+    const ability = activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0];
+    const name = CONFIG.DND5E.abilities[ability]?.abbreviation ?? ability ?? "";
+    bits.push(t("NPCAUTOPILOT.Options.SaveDC", { dc: activity.save?.dc?.value ?? "?", ability: name }));
+  }
+  const damage = (activity.labels?.damage ?? []).map(d => {
+    const type = CONFIG.DND5E.damageTypes[d.damageType]?.label ?? CONFIG.DND5E.healingTypes[d.damageType]?.label ?? "";
+    return `${d.formula}${type ? ` ${type.toLowerCase()}` : ""}`;
+  }).join(" + ");
+  if ( damage ) bits.push(damage);
+  const range = activity.labels?.range ?? "";
+  const area = activity.labels?.target ?? "";
+  const where = [range, area].filter(Boolean).join(", ");
+  return [bits.join(", "), where].filter(Boolean).join(" · ");
+}
+
+/** Gear the window lists (the rest of the inventory, like rope and rations, would only be clutter). */
+const LISTED_CONSUMABLES = new Set(["potion", "scroll", "wand", "rod"]);
+
+/**
+ * Everything else it can use this turn, grouped by when: spells it can cast now, class and species features,
+ * potions and scrolls. (Weapon attacks with an action are in attackOptions.)
+ * @param {TokenDocument} tokenDoc
+ * @param {object[]} enemies   From visibleEnemies.
+ * @returns {{action: object[], bonus: object[], reaction: object[], other: object[], slots: object[]}}
+ *   Each entry: {itemId, activityId, name, img, kind, level, detail, how, targets: string[]|null, usable, concentration}
+ */
+export function turnOptions(tokenDoc, enemies=visibleEnemies(tokenDoc)) {
+  const actor = tokenDoc.actor;
+  const slots = spellSlots(actor);
+  const groups = { action: [], bonus: [], reaction: [], other: [], slots };
+  const attackKeys = new Set(listAttacks(actor).map(a => `${a.itemId}.${a.activityId}`));
+
+  for ( const item of actor.items ) {
+    const isSpell = item.type === "spell";
+    const isFeature = item.type === "feat";
+    const isGear = (item.type === "consumable") && LISTED_CONSUMABLES.has(item.system.type?.value);
+    // Weapons' own attacks are already in the Attacks list; other weapon activities (rare) are left to the sheet.
+    if ( !isSpell && !isFeature && !isGear ) continue;
+    const cast = isSpell ? castable(actor, item, slots) : null;
+    if ( isSpell && (cast.how === undefined) ) continue; // Not prepared, or a ritual-only spell: not castable now.
+
+    // The first activity that happens in combat time (action, bonus action, reaction); features with only a
+    // "special" activation (Arcane Recovery, Action Surge in some versions) go under Other with their uses.
+    const activities = [...(item.system.activities ?? [])];
+    let activity = activities.find(a => TURN_PARTS.includes(a.activation?.type));
+    let when = activity?.activation.type;
+    if ( !activity ) {
+      if ( isSpell || !(item.system.uses?.max || activities.some(a => a.uses?.max)) ) continue;
+      activity = activities.find(a => a.activation?.type === "special") ?? activities[0];
+      if ( !activity ) continue;
+      when = "other";
+    }
+    if ( attackKeys.has(`${item.id}.${activity.id}`) ) continue;
+
+    const uses = activity.uses?.max ? activity.uses : item.system.uses;
+    const spent = !!uses?.max && !(uses.value > 0);
+    groups[when].push({
+      itemId: item.id,
+      activityId: activity.id,
+      name: item.name,
+      img: item.img,
+      kind: isSpell ? "spell" : "feature",
+      level: isSpell ? Number(item.system.level) || 0 : null,
+      detail: describeActivity(activity),
+      how: isSpell ? cast.how : usesText(uses),
+      targets: isSpell ? spellTargets(activity, enemies) : null,
+      usable: isSpell ? cast.ok : !spent,
+      concentration: isSpell && item.system.properties?.has("concentration")
+    });
+  }
+  // Spells by level, cantrips first; then features by name.
+  for ( const list of [groups.action, groups.bonus, groups.reaction, groups.other] ) {
+    list.sort((a, b) => (a.kind === b.kind ? 0 : (a.kind === "spell" ? -1 : 1)) || ((a.level ?? 0) - (b.level ?? 0))
+      || a.name.localeCompare(b.name));
+  }
+  return groups;
 }
 
 /* -------------------------------------------- */
@@ -170,10 +328,12 @@ export class PlayerOptions extends ApplicationV2 {
   async _prepareContext() {
     const tokenDoc = this.tokenDoc;
     if ( !tokenDoc?.actor ) return { empty: true };
+    const enemies = visibleEnemies(tokenDoc);
     return {
       canUse: tokenDoc.actor.isOwner,
       movement: movementLeft(tokenDoc),
-      attacks: attackOptions(tokenDoc)
+      attacks: attackOptions(tokenDoc, enemies),
+      turn: turnOptions(tokenDoc, enemies)
     };
   }
 
@@ -204,10 +364,39 @@ export class PlayerOptions extends ApplicationV2 {
         ${who(a)}
       </li>`).join("") : `<li class="npca-none">${t("NPCAUTOPILOT.Options.NoAttacks")}</li>`;
 
+    // Spells, features, potions: one row each, greyed out when it can't be used now (no slot, no uses left).
+    const row = o => {
+      const tags = [o.how, o.concentration ? t("NPCAUTOPILOT.Options.Concentration") : ""].filter(Boolean).join(" · ");
+      const targets = (o.targets === null) ? ""
+        : (o.targets.length ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Options.InRange", { names: esc(o.targets.join(", ")) })}</div>`
+          : `<div class="npca-who npca-dim">${t("NPCAUTOPILOT.Options.NobodyInRange")}</div>`);
+      return `
+      <li class="npca-option${o.usable ? "" : " npca-spent"}">
+        <button type="button" data-action="use" data-item-id="${o.itemId}" data-activity-id="${o.activityId}"
+          ${context.canUse && o.usable ? "" : "disabled"} data-tooltip="${t("NPCAUTOPILOT.Options.UseHint")}">
+          <img src="${esc(o.img ?? "icons/svg/book.svg")}" alt="">
+          <span class="npca-name">${esc(o.name)}</span>
+          ${tags ? `<span class="npca-tag">${esc(tags)}</span>` : ""}
+        </button>
+        ${o.detail ? `<div class="npca-stats">${esc(o.detail)}</div>` : ""}
+        ${targets}
+      </li>`;
+    };
+    const section = (key, list) => list.length
+      ? `<h3>${t(`NPCAUTOPILOT.Options.${key}`)}</h3><ul class="npca-list">${list.map(row).join("")}</ul>` : "";
+    const turn = context.turn;
+    const slots = turn.slots.length ? `<div class="npca-slots"><i class="fa-solid fa-wand-sparkles"></i> ${t("NPCAUTOPILOT.Options.Slots")}: `
+      + turn.slots.map(s => `<span class="${s.value ? "" : "npca-dim"}">${esc(s.label)} ${s.value}/${s.max}</span>`).join(", ") + `</div>` : "";
+
     return `
       <div class="npca-move"><i class="fa-solid fa-person-walking"></i> ${move}${otherSpeeds}</div>
+      ${slots}
       <h3>${t("NPCAUTOPILOT.Options.Attacks")}</h3>
-      <ul class="npca-list">${attacks}</ul>`;
+      <ul class="npca-list">${attacks}</ul>
+      ${section("Actions", turn.action)}
+      ${section("BonusActions", turn.bonus)}
+      ${section("Reactions", turn.reaction)}
+      ${section("Other", turn.other)}`;
   }
 
   /** @override */
