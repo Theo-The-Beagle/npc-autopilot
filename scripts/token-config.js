@@ -5,6 +5,7 @@
  * differently, and copying a configured token copies its settings.
  */
 import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
+import { listAttacks } from "./actions.js";
 
 /* -------------------------------------------- */
 /*  Reading the settings                        */
@@ -36,12 +37,36 @@ export function getMode(tokenDoc) {
 }
 
 /**
- * The token's tactics profile (Brute if never set).
+ * The token's tactics profile, with "auto" worked out (see guessTactics).
  * @param {TokenDocument} tokenDoc
  * @returns {string}
  */
 export function getTactics(tokenDoc) {
-  return tokenDoc.getFlag(MODULE_ID, FLAGS.TACTICS) ?? TACTICS.BRUTE;
+  const setting = getTacticsSetting(tokenDoc);
+  return setting === TACTICS.AUTO ? guessTactics(tokenDoc.actor) : setting;
+}
+
+/**
+ * What the GM picked in the dialog: a profile, or "auto" (the default).
+ * @param {TokenDocument} tokenDoc
+ * @returns {string}
+ */
+export function getTacticsSetting(tokenDoc) {
+  return tokenDoc.getFlag(MODULE_ID, FLAGS.TACTICS) ?? TACTICS.AUTO;
+}
+
+/**
+ * Automatic profile: Archer if its best ranged attack hits at least as hard as its best melee one (Scouts,
+ * Goblins with shortbows), otherwise Brute. Thrown weapons count as melee here: a javelin-thrower is a brawler.
+ * @param {Actor5e} actor
+ * @returns {string}
+ */
+function guessTactics(actor) {
+  if ( !actor ) return TACTICS.BRUTE;
+  const attacks = listAttacks(actor);
+  const best = type => Math.max(0, ...attacks.filter(a => a.type === type).map(a => a.avgDamage));
+  const ranged = best("ranged");
+  return (ranged > 0) && (ranged >= best("melee")) ? TACTICS.ARCHER : TACTICS.BRUTE;
 }
 
 /* -------------------------------------------- */
@@ -89,7 +114,7 @@ export function onRenderTokenHUD(app, element) {
  */
 export async function openTokenSettings(tokenDoc) {
   const mode = getMode(tokenDoc);
-  const tactics = getTactics(tokenDoc);
+  const tactics = getTacticsSetting(tokenDoc);
 
   // Build the two <select> boxes.
   const option = (value, current, label) =>

@@ -13,11 +13,11 @@ export const MODES = {
 };
 
 /**
- * Tactics profiles (stored as a token flag).
- * Stage 1 only plays melee, so every profile currently picks the nearest enemy it can reach and hits it with its
- * best single melee attack. Stage 2 gives each profile its own weights (see planner.js).
+ * Tactics profiles (stored as a token flag). Each one only changes the planner's weights (see PROFILES in
+ * planner.js). "auto" (the default) picks Archer for creatures whose best attack is ranged, Brute otherwise.
  */
 export const TACTICS = {
+  AUTO: "auto",
   BRUTE: "brute",
   SKIRMISHER: "skirmisher",
   ARCHER: "archer",

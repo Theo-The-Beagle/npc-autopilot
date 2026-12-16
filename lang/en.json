@@ -10,6 +10,7 @@
       "auto": "Auto"
     },
     "Tactics": {
+      "auto": "Automatic",
       "brute": "Brute",
       "skirmisher": "Skirmisher",
       "archer": "Archer",
@@ -21,7 +22,7 @@
       "Mode": "Mode",
       "ModeHint": "Off: you play it. Confirm: you approve each turn on a card only you can see. Auto: it plays straight away and logs what it did.",
       "Tactics": "Tactics",
-      "TacticsHint": "Stage 1 plays every profile the same way: nearest enemy, best single melee attack. Profiles start to differ in Stage 2.",
+      "TacticsHint": "Profiles change how it weighs its options. Automatic: Archer if its best attack is ranged, otherwise Brute. Brute charges in; Skirmisher avoids opportunity attacks; Archer and Caster keep their distance; Guardian stays by its allies; Coward keeps well away and flees early.",
       "AppliesToMany": "Applies to all {count} selected NPC tokens.",
       "Save": "Save"
     },
