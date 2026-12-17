@@ -21,6 +21,7 @@ import { describeAttacks } from "./approval-card.js";
 import { runPlayerTurn } from "./turns.js";
 import { isEligible } from "./token-config.js";
 import { KINDS, trackingOn, readEconomy, spend, adjustExtra, setPerTurn, perTurn } from "./economy.js";
+import { describePause } from "./reactions.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -696,6 +697,7 @@ export class PlayerOptions extends ApplicationV2 {
       shared,
       canRun,
       economy: economyFor(tokenDoc),
+      pause: pauseFor(tokenDoc),
       suggested: shared ? new Set(shared.keys) : suggestedKeys(plan),
       canUse: tokenDoc.actor.isOwner,
       cond,
@@ -784,6 +786,7 @@ export class PlayerOptions extends ApplicationV2 {
       data-tooltip="${t("NPCAUTOPILOT.PCPlan.RunHint")}"><i class="fa-solid fa-robot"></i> ${t("NPCAUTOPILOT.PCPlan.Run")}</button>` : "";
 
     return `
+      ${pauseHTML(context.pause, context.canUse)}
       ${conditions}
       ${economyHTML(context.economy, context.canUse)}
       ${suggestion}
@@ -862,6 +865,42 @@ export class PlayerOptions extends ApplicationV2 {
     const activity = actor.items.get(target.dataset.itemId)?.system.activities?.get(target.dataset.activityId);
     if ( activity ) await activity.use({ event });
   }
+}
+
+/* -------------------------------------------- */
+/*  Reaction pause                               */
+/* -------------------------------------------- */
+
+/**
+ * A reaction pause waiting on this character (reactions.js keeps it on the combat while the GM's card waits).
+ * @param {TokenDocument} tokenDoc
+ * @returns {{info: object, entry: object}|null}
+ */
+function pauseFor(tokenDoc) {
+  const combat = combatantOf(tokenDoc)?.combat;
+  const pause = combat?.getFlag(MODULE_ID, "reactionPause");
+  const entry = pause?.who?.find(w => w.tokenId === tokenDoc.id);
+  return (pause?.info && entry) ? { info: pause.info, entry } : null;
+}
+
+/**
+ * The box at the very top of the window while the GM waits on reactions: what happened, and this character's usable
+ * reactions as buttons (the same "use" action as the rest of the window: dnd5e's dialog, the player rolls).
+ */
+function pauseHTML(pause, canUse) {
+  if ( !pause ) return "";
+  const esc = foundry.utils.escapeHTML;
+  const { info, entry } = pause;
+  const options = entry.used
+    ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Pause.Used", { name: esc(entry.used) })}</div>`
+    : entry.options.map(o => `<button type="button" data-action="use" data-item-id="${o.itemId}"
+        data-activity-id="${o.activityId}" ${canUse ? "" : "disabled"}>${esc(o.name)}</button>`).join(" ");
+  return `<div class="npca-pause">
+    <div class="npca-suggestion-head"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Pause.PlayerTitle")}</div>
+    <div>${describePause(info, { forPlayer: true })}</div>
+    <div class="npca-pause-options">${options}</div>
+    ${entry.used ? "" : `<div class="npca-dim">${t("NPCAUTOPILOT.Pause.PlayerHint")}</div>`}
+  </div>`;
 }
 
 /* -------------------------------------------- */

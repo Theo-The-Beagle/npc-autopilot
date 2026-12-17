@@ -15,8 +15,15 @@
  *     Continue      nothing changed; the attack or spell goes ahead.
  *     Blocked       the attack misses (Shield raised the AC, a parry), or the spell is countered and not cast.
  *     Half damage   the hit lands for half (Uncanny Dodge and the like). Attacks only.
- *   The player uses their reaction from their own sheet as usual, and the GM presses the button that matches. If the
- *   turn ends or the GM takes over while the card waits, it goes out of date and the autopilot stops.
+ *   Each character's usable reactions are buttons too: pressing one uses it from that character's sheet (dnd5e's
+ *   own dialog, the slot and the reaction spent). The same choice shows at the top of the player's options window, so
+ *   the player can pick it themselves. Either way the card says who used what; the GM still presses the outcome. If
+ *   the turn ends or the GM takes over while the card waits, it goes out of date and the autopilot stops.
+ *
+ * SHARING IT WITH THE PLAYERS
+ *   The card is whispered to the GM, so the pause is also kept on the combat (flag `reactionPause`) while it waits:
+ *   what happened (the attack and its roll, never the target's AC), who can react, and with what. The options window
+ *   reads it from there (player-options.js), on every screen.
  */
 import { MODULE_ID, CANNOT_ACT, t, wait } from "./constants.js";
 import { trackingOn, readEconomy } from "./economy.js";
@@ -48,7 +55,7 @@ function isPC(actor) {
  * hit or spell (see usableReactions).
  * @param {TurnState} state
  * @param {object} info   As pauseForReactions: kind, and targetId for a hit.
- * @returns {{name: string, options: string[]}[]}
+ * @returns {{name: string, actorUuid: string, tokenId: string, options: {itemId, activityId, name}[], used: string|null}[]}
  */
 export function whoCanReact(state, info) {
   const combat = state.combat;
@@ -61,7 +68,8 @@ export function whoCanReact(state, info) {
     if ( CANNOT_ACT.some(s => actor.statuses.has(s)) ) continue;
     if ( trackingOn() && (readEconomy(combatant).reaction.left <= 0) ) continue;
     const options = usableReactions(state, info, combatant);
-    if ( options.length ) out.push({ name: combatant.token?.name ?? actor.name, options });
+    if ( options.length ) out.push({ name: combatant.token?.name ?? actor.name, actorUuid: actor.uuid,
+      tokenId: combatant.tokenId, options, used: null });
   }
   return out;
 }
@@ -74,11 +82,13 @@ export function whoCanReact(state, info) {
  *  - "Self" range (Shield, Uncanny Dodge, Parry) only helps the character who was hit, so it never shows before a
  *    spell, or for someone else's hit;
  *  - a range in feet (Counterspell 60 ft, Protection 5 ft, Touch counts as 5 ft) must reach the creature that was hit
- *    (for a hit) or the caster (before a spell).
+ *    (for a hit) or the caster (before a spell);
+ *  - it must answer this kind of moment: a reaction to a spell being cast (Counterspell) only before a spell, every
+ *    other reaction only on a hit (see answersSpell).
  * @param {TurnState} state
  * @param {object} info
  * @param {Combatant} combatant   The character who might react.
- * @returns {string[]}            Item names.
+ * @returns {{itemId: string, activityId: string, name: string}[]}
  */
 function usableReactions(state, info, combatant) {
   const actor = combatant.actor;
@@ -86,12 +96,13 @@ function usableReactions(state, info, combatant) {
   const scene = state.tokenDoc.parent;
   const hitTarget = info.kind === "hit" ? scene.tokens.get(info.targetId) : null;
   const anchor = info.kind === "hit" ? hitTarget : state.tokenDoc;
-  const names = [];
+  const found = [];
   for ( const item of actor.items ) {
-    const activities = [...(item.system.activities ?? [])].filter(a => a.activation?.type === "reaction");
+    const activities = [...(item.system.activities ?? [])].filter(a => (a.activation?.type === "reaction")
+      && (answersSpell(a, item) === (info.kind === "spell")));
     if ( !activities.length || !hasUse(item) ) continue;
     if ( (item.type === "spell") && !spellReady(item, actor) ) continue;
-    const reaches = activities.some(activity => {
+    const activity = activities.find(activity => {
       const range = activity.range ?? item.system.range ?? {};
       const self = (range.units === "self") || (activity.target?.affects?.type === "self");
       if ( self ) return (info.kind === "hit") && !!hitTarget && (hitTarget.id === me?.id);
@@ -100,9 +111,21 @@ function usableReactions(state, info, combatant) {
       if ( anchor.id === me.id ) return true;
       return distanceBetween({ grid: scene.grid, self: { tokenDoc: me } }, { x: me.x, y: me.y }, { tokenDoc: anchor }) <= feet;
     });
-    if ( reaches ) names.push(item.name);
+    if ( activity ) found.push({ itemId: item.id, activityId: activity.id, name: item.name });
   }
-  return names;
+  return found;
+}
+
+/**
+ * Is this a reaction to a spell being cast (Counterspell), rather than to being attacked? dnd5e keeps the trigger in
+ * the activation's condition: Counterspell's is "when you see a creature within 60 feet of you casting a spell";
+ * Shield's is "when you are hit by an attack or targeted by the magic missile spell" (a hit, not a casting). With no
+ * condition written, only the name can tell.
+ */
+function answersSpell(activity, item) {
+  const text = activity.activation?.condition ?? "";
+  if ( text ) return /\bcasting a spell\b|\bcasts a spell\b/i.test(text);
+  return /counterspell/i.test(item.name);
 }
 
 /** Limited uses (a feature, an item): at least one left. No limit: always. */
@@ -137,6 +160,7 @@ function spellReady(item, actor) {
  * @param {"hit"|"spell"} info.kind
  * @param {string} info.name           The attack or spell.
  * @param {string} [info.targetName]
+ * @param {string} [info.targetId]     The token that was hit.
  * @param {number} [info.total]        The attack roll.
  * @param {number} [info.ac]
  * @param {boolean} [info.critical]
@@ -148,44 +172,74 @@ export async function pauseForReactions(state, info) {
   const who = whoCanReact(state, info);
   if ( !who.length ) return "continue";
 
+  info = { ...info, caster: state.tokenDoc.name };
   const message = await ChatMessage.implementation.create({
-    content: renderCard(state.tokenDoc, info, who, "pending"),
+    content: renderCard(info, who, "pending"),
     speaker: ChatMessage.getSpeaker({ token: state.tokenDoc }),
     whisper: game.users.filter(u => u.isGM).map(u => u.id),
-    flags: { [MODULE_ID]: { [CARD_FLAG]: { status: "pending", info, who } } }
+    flags: { [MODULE_ID]: { [CARD_FLAG]: { status: "pending", info, who, combatId: state.combat.id } } }
   });
   const answer = new Promise(resolve => waiting.set(message.id, resolve));
+  await share(state.combat, message);
 
   // Wait for a button, but let go if the turn ends or the GM takes over meanwhile.
   let choice = null;
   answer.then(c => choice = c);
-  while ( !choice ) {
-    if ( !state.live ) {
-      waiting.delete(message.id);
-      await setStatus(message, "gone");
-      return "gone";
+  try {
+    while ( !choice ) {
+      if ( !state.live ) {
+        waiting.delete(message.id);
+        await setStatus(message, "gone");
+        return "gone";
+      }
+      await wait(300);
     }
-    await wait(300);
+    return choice;
+  } finally {
+    await state.combat.unsetFlag(MODULE_ID, CARD_FLAG).catch(() => {});
   }
-  return choice;
+}
+
+/**
+ * Put the waiting pause on the combat, for the players' options windows. Everything a player could see anyway:
+ * the attack and its roll, the caster and the spell, who can react and with what; never the target's AC.
+ */
+function share(combat, message) {
+  const card = message.getFlag(MODULE_ID, CARD_FLAG);
+  const { ac, ...info } = card.info;
+  return combat.setFlag(MODULE_ID, CARD_FLAG, { cardId: message.id, info, who: card.who });
+}
+
+/** The one-line description of the moment, on the card ("Bite hits Randal: 24 vs AC 18") or for a player (no AC). */
+export function describePause(info, { forPlayer=false }={}) {
+  const esc = foundry.utils.escapeHTML;
+  if ( info.kind === "spell" ) return t(info.level ? "NPCAUTOPILOT.Pause.Spell" : "NPCAUTOPILOT.Pause.Cantrip",
+    { caster: esc(info.caster ?? ""), spell: esc(info.name), level: info.level });
+  const data = { attack: esc(info.name), target: esc(info.targetName ?? ""), total: info.total, ac: info.ac };
+  if ( (info.total === null) || (info.total === undefined) ) return t("NPCAUTOPILOT.Pause.HitAuto", data);
+  if ( forPlayer ) return t(info.critical ? "NPCAUTOPILOT.Pause.HitCritPlayer" : "NPCAUTOPILOT.Pause.HitPlayer", data);
+  return t(info.critical ? "NPCAUTOPILOT.Pause.HitCrit" : "NPCAUTOPILOT.Pause.Hit", data);
 }
 
 /* -------------------------------------------- */
 /*  The card                                     */
 /* -------------------------------------------- */
 
-function renderCard(tokenDoc, info, who, status) {
+function renderCard(info, who, status) {
   const esc = foundry.utils.escapeHTML;
-  const what = (info.kind === "hit") && (info.total === null)
-    ? t("NPCAUTOPILOT.Pause.HitAuto", { attack: esc(info.name), target: esc(info.targetName ?? "") })
-    : info.kind === "hit"
-    ? t(info.critical ? "NPCAUTOPILOT.Pause.HitCrit" : "NPCAUTOPILOT.Pause.Hit", { attack: esc(info.name),
-      target: esc(info.targetName ?? ""), total: info.total ?? "—", ac: info.ac ?? "—" })
-    : t(info.level ? "NPCAUTOPILOT.Pause.Spell" : "NPCAUTOPILOT.Pause.Cantrip", { spell: esc(info.name), level: info.level });
-  const list = who.map(w => `<li><strong>${esc(w.name)}:</strong> ${esc(w.options.join(", "))}</li>`).join("");
+  const pending = status === "pending";
+  const list = who.map((w, i) => {
+    const options = w.used
+      ? `<span class="npca-ok">${t("NPCAUTOPILOT.Pause.Used", { name: esc(w.used) })}</span>`
+      : w.options.map((o, j) => pending
+        ? `<button type="button" class="npca-react" data-npca-react="${i}.${j}"
+            data-tooltip="${t("NPCAUTOPILOT.Pause.UseHint", { name: esc(w.name) })}">${esc(o.name)}</button>`
+        : esc(o.name)).join(pending ? " " : ", ");
+    return `<li><strong>${esc(w.name)}:</strong> ${options}</li>`;
+  }).join("");
   const button = (action, icon) => `<button type="button" data-npca-pause="${action}"><i class="fa-solid ${icon}"></i>
     ${t(`NPCAUTOPILOT.Pause.${action}`)}</button>`;
-  const buttons = status === "pending" ? `
+  const buttons = pending ? `
     <div class="npca-buttons">
       ${button("continue", "fa-play")}
       ${button("blocked", info.kind === "hit" ? "fa-shield" : "fa-ban")}
@@ -193,9 +247,9 @@ function renderCard(tokenDoc, info, who, status) {
     </div>` : `<div class="npca-status">${t(`NPCAUTOPILOT.Pause.Status.${status}`)}</div>`;
   return `
     <div class="npc-autopilot-card status-${status}">
-      <header><i class="fa-solid fa-robot"></i> <strong>${esc(tokenDoc.name)}</strong>
+      <header><i class="fa-solid fa-robot"></i> <strong>${esc(info.caster ?? "")}</strong>
         <span class="npca-dim">· ${t("NPCAUTOPILOT.Pause.Title")}</span></header>
-      <p class="npca-plan">${what}</p>
+      <p class="npca-plan">${describePause(info)}</p>
       <p class="npca-why">${t("NPCAUTOPILOT.Pause.Who")}</p>
       <ul class="npca-pause-list">${list}</ul>
       <p class="npca-dim">${t(info.kind === "hit" ? "NPCAUTOPILOT.Pause.HintHit" : "NPCAUTOPILOT.Pause.HintSpell")}</p>
@@ -206,10 +260,8 @@ function renderCard(tokenDoc, info, who, status) {
 /** Redraw a card with its new status (its buttons go). */
 async function setStatus(message, status) {
   const card = message.getFlag(MODULE_ID, CARD_FLAG);
-  const tokenDoc = game.scenes.get(message.speaker.scene)?.tokens.get(message.speaker.token)
-    ?? { name: message.speaker.alias ?? "" };
   await message.update({
-    content: renderCard(tokenDoc, card.info, card.who, status),
+    content: renderCard(card.info, card.who, status),
     [`flags.${MODULE_ID}.${CARD_FLAG}.status`]: status
   });
 }
@@ -224,16 +276,60 @@ export function bindPauseButtons(message, html) {
   if ( !root ) return;
   if ( !game.user.isGM || (card.status !== "pending") || !waiting.has(message.id) ) {
     // A card nobody is waiting on any more (the page was reloaded mid-pause) has nothing to answer.
-    root.querySelectorAll(".npca-buttons").forEach(el => el.remove());
+    root.querySelectorAll(".npca-buttons, button.npca-react").forEach(el => el.remove());
     return;
   }
   root.addEventListener("click", event => {
+    const react = event.target.closest("button[data-npca-react]");
+    if ( react ) {
+      event.preventDefault();
+      const [i, j] = react.dataset.npcaReact.split(".").map(Number);
+      useReaction(card.who[i], card.who[i]?.options[j], event);
+      return;
+    }
     const button = event.target.closest("button[data-npca-pause]");
     if ( !button ) return;
     event.preventDefault();
-    root.querySelectorAll("button[data-npca-pause]").forEach(b => b.disabled = true);
+    root.querySelectorAll("button[data-npca-pause], button.npca-react").forEach(b => b.disabled = true);
     onPauseButton(message, button.dataset.npcaPause);
   });
+}
+
+/**
+ * A reaction button on the card: use it from the character's sheet, the way the sheet would (dnd5e's dialog opens
+ * for the GM; the slot and, with tracking on, the reaction are spent). The card marks it used when its chat card
+ * appears (onUsageForPause).
+ */
+async function useReaction(entry, option, event) {
+  const actor = entry && fromUuidSync(entry.actorUuid);
+  const activity = actor?.items.get(option?.itemId)?.system.activities?.get(option.activityId);
+  if ( activity ) await activity.use({ event });
+}
+
+/**
+ * Hook: createChatMessage(message), on the active GM's screen. Someone used an ability: if it's one of the reactions a
+ * waiting card lists (from the card, the options window or the sheet), mark that character as having used it, on
+ * the card and for the players' windows.
+ * @param {ChatMessage} message
+ */
+export async function onUsageForPause(message) {
+  if ( !game.user.isActiveGM || (message.type !== "usage") || !waiting.size ) return;
+  const activity = message.system?.activity?.uuid ? fromUuidSync(message.system.activity.uuid) : null;
+  const actor = activity?.actor;
+  if ( !actor ) return;
+  for ( const cardId of waiting.keys() ) {
+    const card = game.messages.get(cardId);
+    const data = card?.getFlag(MODULE_ID, CARD_FLAG);
+    const entry = data?.who.find(w => w.actorUuid === actor.uuid);
+    if ( !entry || entry.used ) continue;
+    if ( !entry.options.some(o => o.itemId === activity.item.id) ) continue;
+    entry.used = activity.item.name;
+    await card.update({
+      content: renderCard(data.info, data.who, "pending"),
+      [`flags.${MODULE_ID}.${CARD_FLAG}.who`]: data.who
+    });
+    await game.combats.get(data.combatId)?.setFlag(MODULE_ID, CARD_FLAG, { who: data.who });
+  }
 }
 
 /**

@@ -17,7 +17,7 @@ import {
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
-import { bindPauseButtons } from "./reactions.js";
+import { bindPauseButtons, onUsageForPause } from "./reactions.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -330,6 +330,16 @@ Hooks.on("updateToken", tokenDoc => {
 });
 // Screens without the map show the suggested turn the GM's screen shares (player-options.js shareSuggestion).
 Hooks.on("combatTurnChange", () => shareSuggestion());
+// Reaction pause (reactions.js): a player who could react gets their options window opened at the reaction.
+Hooks.on("updateCombat", (combat, changes) => {
+  const pause = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.reactionPause`);
+  if ( !pause?.cardId || game.user.isGM || !game.settings.get(MODULE_ID, "playerOptions") ) return;
+  for ( const entry of pause.who ?? [] ) {
+    const actor = fromUuidSync(entry.actorUuid);
+    const tokenDoc = combat.combatants.find(c => c.tokenId === entry.tokenId)?.token;
+    if ( actor?.isOwner && tokenDoc ) return PlayerOptions.show(tokenDoc, { auto: true });
+  }
+});
 Hooks.on("updateCombatant", (combatant, changes) => {
   if ( foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.suggestion`)
     || foundry.utils.hasProperty(changes, `flags.${MODULE_ID}.economy`) ) PlayerOptions.refresh();
@@ -360,6 +370,7 @@ Hooks.on("dnd5e.postUseActivity", onPostUseActivity); // Spend the action, bonus
 // A legendary creature's failed save: use legendary resistance? (resistance.js; the saves the autopilot is waiting on
 // are handled inside onSaveMessage.)
 Hooks.on("createChatMessage", message => onSaveForResistance(message, onSaveMessage(message)));
+Hooks.on("createChatMessage", onUsageForPause); // A reaction the pause card lists was used: mark it on the card.
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 
