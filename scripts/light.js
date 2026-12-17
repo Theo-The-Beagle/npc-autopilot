@@ -158,7 +158,9 @@ export function lightAt(point) {
  */
 function senses(actor) {
   const s = actor?.system.attributes?.senses?.ranges ?? actor?.system.attributes?.senses ?? {};
-  const devil = actor?.items.some(i => (i.system.identifier === "devils-sight") || /^devil.?s sight$/i.test(i.name)) ? 120 : 0;
+  // Found as "Devil's Sight" or "Eldritch Invocations: Devil's Sight" (identifier eldritch-invocations-devils-sight).
+  const devil = actor?.items.some(i => (i.type === "feat")
+    && (/(^|-)devils-sight$/.test(i.system.identifier ?? "") || /(^|:\s*)devil.?s sight$/i.test(i.name))) ? 120 : 0;
   return { darkvision: Number(s.darkvision) || 0, blindsight: Number(s.blindsight) || 0,
     truesight: Number(s.truesight) || 0, devil };
 }
