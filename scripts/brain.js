@@ -205,10 +205,24 @@ function buildMessages(tokenDoc, combat, choices) {
     "Only pull back if it is in real danger or its nature is to run: pulling back means no attack this turn.",
     "The line it says must fit the option you chose (an attack line for an attack, never talk of healing when",
     "it attacks).",
+    `Write "why" and the line in ${language()}.`,
     "Reply with JSON only, no other text:",
     '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says as it does the chosen option, in character>"}'
   ].join(" ");
   return [{ role: "system", content: system }, { role: "user", content: lines.join("\n") }];
+}
+
+/**
+ * The game's language in English words ("English", "French"...), for the prompt: small models sometimes drift into
+ * another language (Qwen into Chinese) unless told which one to use.
+ */
+function language() {
+  const code = game.i18n.lang || "en";
+  try {
+    return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || "English";
+  } catch(err) {
+    return "English";
+  }
 }
 
 /* -------------------------------------------- */
