@@ -20,6 +20,7 @@ import { onPostUseActivity } from "./economy.js";
 import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
 import { AISettings, warmUp } from "./brain.js";
 import { startPatrols, resetPatrols, onPreCreateToken } from "./patrols.js";
+import { addLightTools, onPreCreateRegion, onCreateRegion, onDeleteRegion, onSpellMessage, onConcentrationEnds, onWorldTime } from "./light.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -174,6 +175,11 @@ Hooks.once("init", () => {
   patrolSetting("patrolJoin", Number, 60, { range: { min: 0, max: 300, step: 5 } });
   patrolSetting("patrolPause", Boolean, true);
 
+  // Light (light.js). The zone buttons are always there for the GM; these decide what the module does with light.
+  patrolSetting("lightRules", Boolean, false);
+  patrolSetting("lightSpellsOn", Boolean, false);
+  patrolSetting("lightSpells", String, "");
+
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
   // tables never want monsters to surrender.
   game.settings.register(MODULE_ID, "surrender", {
@@ -303,6 +309,7 @@ Hooks.once("ready", () => {
  * Hook: getSceneControlButtons(controls). In Foundry 14 `controls` is an object keyed by control name, and each
  * control's `tools` is an object keyed by tool name. A tool with `toggle: true` lights up while `active`.
  */
+Hooks.on("getSceneControlButtons", addLightTools); // Bright / Dim / Darkness / Whole map, in the Lighting controls.
 Hooks.on("getSceneControlButtons", controls => {
   const tokens = controls.tokens;
   if ( !tokens ) return;
@@ -420,6 +427,12 @@ Hooks.on("combatStart", warmUp); // An AI-brain creature in the fight: load the 
 Hooks.once("ready", startPatrols); // The patrol clock (patrols.js). Only the active GM's ticks do anything.
 Hooks.on("canvasReady", resetPatrols); // A new scene: forget where the old scene's patrols were heading.
 Hooks.on("preCreateToken", onPreCreateToken); // A copied patrol starts un-alerted.
+Hooks.on("preCreateRegion", onPreCreateRegion); // The GM drew a region after pressing a light button: a light zone.
+Hooks.on("createRegion", onCreateRegion);       // A spell's area: Darkness, Daylight and the GM's light spells.
+Hooks.on("deleteRegion", onDeleteRegion);       // ...and its light goes with it.
+Hooks.on("createChatMessage", onSpellMessage);  // A light spell with no area (Light on an object).
+Hooks.on("deleteActiveEffect", onConcentrationEnds); // Concentration ended: its spell's light or darkness goes.
+Hooks.on("updateWorldTime", onWorldTime);       // Spell lights go out when their duration has passed.
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 

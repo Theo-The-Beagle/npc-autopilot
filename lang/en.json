@@ -205,6 +205,18 @@
       "patrolPause": {
         "Name": "Patrols: pause when one spots someone",
         "Hint": "Pause the game when a patrol spots a player character, so you can take over."
+      },
+      "lightRules": {
+        "Name": "Light affects what creatures see",
+        "Hint": "Patrols and the combat autopilot only see creatures in bright or dim light, in darkness with darkvision (or blindsight, truesight) in range, and in magical darkness with blindsight, truesight or Devil's Sight. Uses the scene's light zones, light sources and Darkness spells."
+      },
+      "lightSpellsOn": {
+        "Name": "Spells change the light",
+        "Hint": "Darkness, Daylight and Light (and any spells listed below) add their light or darkness when cast: on the spell's area, else on the targeted token, else on the caster. It goes when the area is removed, concentration ends or the duration passes. Daylight dispels overlapping Darkness of 3rd level or lower."
+      },
+      "lightSpells": {
+        "Name": "More light spells",
+        "Hint": "Your own spells that change light, separated by semicolons: \"Continual Flame: bright 20, dim 20; Shadow Blade: darkness 10\". Bright and dim are radii in feet (dim is the ring beyond the bright light); darkness makes magical darkness."
       }
     },
     "Reason": {
@@ -590,6 +602,25 @@
       "Spotted": "{name} spotted {names}!",
       "Alarm": "It stops and raises the alarm.",
       "Combat": "Combat set up with {foes} against {party}. NPC initiative is rolled; players roll theirs, then begin the combat."
+    },
+    "Light": {
+      "Tool": {
+        "npcaZoneBright": "Paint bright light (draw an area)",
+        "npcaZoneDim": "Paint dim light (draw an area)",
+        "npcaZoneDark": "Paint darkness (draw an area)",
+        "npcaLightBase": "Light for the whole map"
+      },
+      "Kind": {
+        "bright": "Bright light",
+        "dim": "Dim light",
+        "dark": "Darkness"
+      },
+      "DrawNow": "{kind}: draw the area now (rectangle, or pick another region shape).",
+      "ZoneName": "Light zone: {kind}",
+      "BaseTitle": "Light for the whole map",
+      "Base": "Everywhere without a zone",
+      "BaseHint": "Zones you paint override this. Bright: daylight or a lit hall. Dim: twilight, moonlight, torch-lit edges. Darkness: only light sources and darkvision show it.",
+      "Clear": "Remove all {count} light zones"
     }
   }
 }

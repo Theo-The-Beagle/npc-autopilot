@@ -9,6 +9,7 @@
 import { CANNOT_ACT, MODULE_ID, FLAGS, MINDLESS_TYPES } from "./constants.js";
 import { listAttacks } from "./actions.js";
 import { readSelf } from "./conditions.js";
+import { lightRulesOn, lightAt, canSeeInLight } from "./light.js";
 
 /** Statuses that stop a creature moving at all. */
 const NO_MOVEMENT = ["grappled", "restrained", ...CANNOT_ACT];
@@ -267,7 +268,14 @@ export function canSeeFrom(viewer, from, other) {
     const destination = { ...other.center, elevation: other.document.elevation };
     const blocked = CONFIG.Canvas.polygonBackends.sight.testCollision(origin, destination,
       { type: "sight", mode: "any", level });
-    return !blocked;
+    if ( blocked ) return false;
+    // Light (light.js, setting "Light affects what creatures see"): darkness needs darkvision in range, magical
+    // darkness needs blindsight, truesight or Devil's Sight. Only on the scene being viewed (the light is drawn there).
+    if ( lightRulesOn() && (scene === canvas.scene) ) {
+      const feet = (Math.hypot(destination.x - from.x, destination.y - from.y) / scene.grid.size) * scene.grid.distance;
+      return canSeeInLight(viewer.actor, feet, lightAt(destination), lightAt(from));
+    }
+    return true;
   } catch ( err ) {
     console.warn("NPC Autopilot | Line-of-sight test failed; treating the target as visible.", err);
     return true;
