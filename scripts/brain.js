@@ -210,15 +210,17 @@ export async function ask(messages) {
       method: "POST",
       signal: controller.signal,
       headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+      // max_tokens leaves room for "thinking" models (DeepSeek R1, Qwen 3), which reason out loud before answering.
       body: JSON.stringify({ model: game.settings.get(MODULE_ID, "aiModel"), messages, temperature: 0.7,
-        max_tokens: 300 })
+        max_tokens: 1500 })
     });
     if ( !response.ok ) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
     const data = await response.json();
-    const text = data?.choices?.[0]?.message?.content ?? "";
-    // Models sometimes wrap the JSON in ```json fences or add a sentence: take the first {...} in the reply.
-    const match = String(text).match(/\{[\s\S]*\}/);
-    if ( !match ) throw new Error(`no JSON in the reply: ${String(text).slice(0, 200)}`);
+    // A thinking model's reasoning comes first, in <think>...</think>: drop it (it can contain braces of its own).
+    const text = String(data?.choices?.[0]?.message?.content ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+    // Models sometimes wrap the JSON in ```json fences or add a sentence: take the {...} in the reply.
+    const match = text.match(/\{[\s\S]*\}/);
+    if ( !match ) throw new Error(`no JSON in the reply: ${text.slice(0, 200)}`);
     return JSON.parse(match[0]);
   } finally {
     clearTimeout(timer);
@@ -231,6 +233,18 @@ export async function ask(messages) {
 export async function testConnection() {
   return ask([{ role: "system", content: 'Reply with JSON only: {"choice": 1, "why": "", "say": ""}' },
     { role: "user", content: "Test." }]);
+}
+
+/**
+ * Hook: combatStart. If any creature in the fight thinks with the AI, send the server a tiny request now, so a local
+ * model (Ollama) is loaded before the first AI turn instead of during it (loading can take half a minute). The answer
+ * is ignored; nothing waits for it. Active GM only.
+ * @param {Combat} combat
+ */
+export function warmUp(combat) {
+  if ( !game.user.isActiveGM || !aiReady() ) return;
+  if ( !combat.combatants.some(c => c.token && (getBrain(c.token) === BRAINS.AI)) ) return;
+  testConnection().catch(() => {});
 }
 
 /* -------------------------------------------- */

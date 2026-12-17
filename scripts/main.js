@@ -18,7 +18,7 @@ import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConc
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
 import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
-import { AISettings } from "./brain.js";
+import { AISettings, warmUp } from "./brain.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -398,6 +398,7 @@ Hooks.on("dnd5e.postUseActivity", onPostUseActivity); // Spend the action, bonus
 Hooks.on("createChatMessage", message => onSaveForResistance(message, onSaveMessage(message)));
 Hooks.on("createChatMessage", onUsageForPause); // A reaction the pause card lists was used: mark it on the card.
 Hooks.on("updateCombatant", onPassForPause); // A player pressed "Don't react" in their options window.
+Hooks.on("combatStart", warmUp); // An AI-brain creature in the fight: load the model now (brain.js).
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 
