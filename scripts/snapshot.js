@@ -27,8 +27,14 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   const actor = tokenDoc.actor;
   const grid = tokenDoc.parent.grid;
 
-  // Walking speed in scene units (normally feet). dnd5e stores it at system.attributes.movement.walk.
-  let speed = Number(actor.system.attributes?.movement?.walk) || 0;
+  // Speed in scene units (normally feet). dnd5e stores it at system.attributes.movement.walk, .fly and so on.
+  // A creature that flies faster than it walks (a dragon: walk 40, fly 80) flies, unless it's prone (a prone
+  // flyer has fallen and must stand up first).
+  const movement = actor.system.attributes?.movement ?? {};
+  const walk = Number(movement.walk) || 0;
+  const fly = Number(movement.fly) || 0;
+  const moveAction = ((fly > walk) && !actor.statuses.has("prone")) ? "fly" : "walk";
+  let speed = (moveAction === "fly") ? fly : walk;
   if ( NO_MOVEMENT.some(s => actor.statuses.has(s)) ) speed = 0;
 
   // Conditions (conditions.js). Prone: standing up costs half its speed, rounded down (both rule sets); at speed 0
@@ -44,7 +50,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   const hp = actor.system.attributes?.hp ?? {};
   const int = Number(actor.system.abilities?.int?.value ?? 10);
   const type = actor.system.details?.type?.value ?? null;
-  const self = { tokenDoc, token, actor, speed, name: tokenDoc.name, conditions,
+  const self = { tokenDoc, token, actor, speed, moveAction, name: tokenDoc.name, conditions,
     ac: Number(actor.system.attributes?.ac?.value) || 10,
     hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0,
     int,
@@ -111,7 +117,8 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
       ac: Number(a.system.attributes?.ac?.value) || 10,
       hp: Number(a.system.attributes?.hp?.value) || 0,
       hpMax: Number(a.system.attributes?.hp?.max) || 0,
-      speed: Number(a.system.attributes?.movement?.walk) || 30,
+      // How far it could come at us next turn: walking, or flying if that's faster.
+      speed: Math.max(Number(a.system.attributes?.movement?.walk) || 0, Number(a.system.attributes?.movement?.fly) || 0) || 30,
       reach: Math.max(5, ...melee.map(x => x.reach)),
       melee: best ? { toHit: best.toHit, avgDamage: best.avgDamage } : { toHit: 2, avgDamage: 2 }, // Unarmed strike.
       // Can it act at all? (A stunned or downed PC can't make opportunity attacks or chase.)

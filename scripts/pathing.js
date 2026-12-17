@@ -109,16 +109,19 @@ export function findApproaches(snap, reach) {
       // Walk back from the goal to get the route, start first.
       let route = [];
       for ( let o = target.goal.o; o; o = came.get(key(o)) ) route.unshift(o);
-      route = straighten(grid, route, (a, b) => passable(b) && !blockedByWall(self.token, doc, grid, a, b));
 
-      // Cut the route to this turn's speed, then step back until the NPC would stop in a free space.
+      // Cut the route to this turn's speed, then step back until the NPC would stop in a free space. This is done
+      // square by square, before straightening: a straightened route can be one long stretch, and cutting that by
+      // its corners would leave nothing at all when the stretch is longer than the speed (the NPC stood still).
       let cut = 0;
       for ( let n = 1; n < route.length; n++ ) {
         if ( routeCost(grid, route, n) > self.speed ) break;
         cut = n;
       }
       while ( (cut > 0) && !freeToStop(route[cut]) ) cut--;
-      const points = route.slice(0, cut + 1).map(o => grid.getTopLeftPoint(o));
+      route = straighten(grid, route.slice(0, cut + 1),
+        (a, b) => passable(b) && !blockedByWall(self.token, doc, grid, a, b));
+      const points = route.map(o => grid.getTopLeftPoint(o));
       const inReach = p => inReachOf(grid.getOffset(p), target);
       results.set(target.enemy.id, finishWithFoundry(snap, points, target.goal.g, inReach));
     }
@@ -240,7 +243,9 @@ function finishWithFoundry(snap, points, totalCost, inReach, maxCost=snap.self.s
 
   // Foundry 14: Token#findMovementPath(waypoints, {constrainOptions}) returns a job whose `result` is the path.
   // The first waypoint is the current position. maxCost stops it at the NPC's speed, counting difficult terrain.
-  const job = self.token.findMovementPath(simplified.map((p, n) => ({ ...p, explicit: n > 0 })), {
+  // `action`: "fly" for a creature that flies faster than it walks (snapshot.js), so Foundry and dnd5e measure and
+  // show it as flying.
+  const job = self.token.findMovementPath(simplified.map((p, n) => ({ ...p, explicit: n > 0, action: self.moveAction })), {
     constrainOptions: { maxCost }
   });
   const path = job.result ?? [];
