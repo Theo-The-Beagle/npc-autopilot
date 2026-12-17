@@ -426,11 +426,11 @@ export async function onPassForPause(combatant, changes) {
   const entry = data?.who.find(w => w.tokenId === combatant.tokenId);
   if ( !entry || entry.used || entry.passed ) return;
   entry.passed = true;
-  if ( data.who.every(w => w.passed) ) return onPauseButton(card, "continue");
   await card.update({
     content: renderCard(data.info, data.who, "pending"),
     [`flags.${MODULE_ID}.${CARD_FLAG}.who`]: data.who
   });
+  if ( data.who.every(w => w.passed) ) return onPauseButton(card, "continue");
   await game.combats.get(data.combatId)?.setFlag(MODULE_ID, CARD_FLAG, { who: data.who });
 }
 
