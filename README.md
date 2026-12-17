@@ -115,6 +115,36 @@ everyone listed has passed, the turn goes on by itself. The card shows who used 
 It only pauses when some character could react (and, with action tracking on, still has their reaction). Save spells
 and breath weapons don't pause on the hit: the save decides.
 
+## AI brain (optional)
+
+Set a creature's **Brain** to **AI** in its robot dialog (Token HUD), and give it a **Personality** if you like ("Cruel
+goblin boss: bullies the weak, runs when it goes badly"). On its turn the autopilot works out every option it really
+has, the same list behind Next option: each target and way of attacking, area spells, heals, pulling back, or which
+enemy to head for. Then it asks a language model to pick one, in character. The model sees what the creature
+knows: its own health, the enemies it can see (how hurt they look, how far, casting or concentrating) and its allies.
+It never sees exact enemy HP or AC.
+
+The model can only pick from the list, so whatever it picks is a legal turn, built by the planner as usual. The card
+shows **Chosen by the AI**, with its reason and any line the creature says. With **Creatures speak their AI lines** on,
+the creature says that line in chat with a speech bubble, for everyone. If the model can't be used (no server set up,
+no answer within the timeout, an error, or an answer that isn't one of the options), the rules choose instead and the
+card says why. Confirm mode is a good idea with the AI.
+
+**Setting it up:** Configure Settings → NPC Autopilot → **Set up the AI brain** (GM only). Any server that speaks the
+OpenAI chat format works: LiteLLM, OpenAI, OpenRouter, or a model on your own computer with Ollama or LM Studio.
+
+- **Server address:** for example `https://litellm.example.com`, `https://api.openai.com`, `https://openrouter.ai/api/v1`,
+  or `http://localhost:11434` (Ollama). The autopilot adds `/v1/chat/completions`.
+- **Model:** the model's name on that server.
+- **API key:** kept in this browser only, never in the world, so players never receive it. Enter it on each computer
+  you run the game from. Leave it empty for servers that need none.
+- **Timeout:** how long to wait for an answer (default 10 seconds).
+- **Test the connection** sends a tiny request and says whether a good answer came back.
+
+The request is sent from the GM's browser, so the server must allow requests from your Foundry page (CORS). LiteLLM
+and OpenRouter do; for Ollama, set `OLLAMA_ORIGINS` to your Foundry address. If Foundry is on https, the server must be
+https too, unless it's on the same computer (localhost).
+
 ## Settings (Configure Settings → NPC Autopilot)
 
 | Setting | Default | What it does |
@@ -131,6 +161,8 @@ and breath weapons don't pause on the hit: the save decides.
 | Legendary resistance | Off | On: creatures on Confirm or Auto decide (or ask) whether to use Legendary Resistance on a failed save |
 | Track actions, bonus actions and reactions | Off | Counts what each creature has used this turn and shows pips in the options window |
 | Pause for player reactions | Off | Attacks, or attacks and spells: a GM card before an autopiloted hit or spell lands |
+| Creatures speak their AI lines | Off | The AI brain's line for a creature is posted in chat as that creature, with a speech bubble |
+| Set up the AI brain (menu) | none | Server address, model, timeout and API key (key kept in the GM's browser only) |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
