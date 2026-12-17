@@ -74,8 +74,8 @@ export async function chooseWithAI(tokenDoc, combat, plan, { live=() => true }={
   }
   if ( !live() ) return plan;
 
-  // The legality check: the answer must name one of the options we offered.
-  const picked = choices.find(c => c.id === answer?.choice);
+  // The legality check: the answer must name one of the options we offered (by its number).
+  const picked = choices[Number(String(answer?.choice ?? "").match(/\d+/)?.[0]) - 1];
   if ( !picked ) {
     console.warn(`${MODULE_ID} | AI brain: "${answer?.choice}" is not one of the options`, answer);
     return noted(plan, "NPCAUTOPILOT.AI.NotAnOption");
@@ -167,16 +167,16 @@ function buildMessages(tokenDoc, combat, choices) {
     ...snap.allies.map(a => `- ${a.name}: ${looks(Number(a.actor.system.attributes?.hp?.value) || 0,
       Number(a.actor.system.attributes?.hp?.max) || 0, a.downed)}`),
     "",
-    "Your options this turn (choose exactly one id; the first is what a careful tactician would do):",
-    ...choices.map(c => `- ${c.id}: ${c.text}`)
+    "Your options this turn (choose exactly one by its number; the first is what a careful tactician would do):",
+    ...choices.map((c, n) => `${n + 1}. ${c.text}`)
   ].filter(l => l !== null);
 
   const system = [
     "You choose one turn for a creature in a Dungeons & Dragons 5e fight, playing it in character.",
-    "Pick exactly one of the listed option ids. Stay true to the creature's nature and personality: a cowardly",
+    "Pick exactly one of the numbered options. Stay true to the creature's nature and personality: a cowardly",
     "creature may run, a proud one may go for the strongest foe, a cunning one for the weakest or a spellcaster.",
     "Reply with JSON only, no other text:",
-    '{"choice": "<option id>", "why": "<reason in under 15 words>", "say": "<a short line it shouts or says, or empty>"}'
+    '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says, or empty>"}'
   ].join(" ");
   return [{ role: "system", content: system }, { role: "user", content: lines.join("\n") }];
 }
@@ -229,7 +229,7 @@ export async function ask(messages) {
  * Settings menu "Test the connection": a tiny request; resolves to the model's reply or throws.
  */
 export async function testConnection() {
-  return ask([{ role: "system", content: 'Reply with JSON only: {"choice": "ok", "why": "", "say": ""}' },
+  return ask([{ role: "system", content: 'Reply with JSON only: {"choice": 1, "why": "", "say": ""}' },
     { role: "user", content: "Test." }]);
 }
 
