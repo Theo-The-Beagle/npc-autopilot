@@ -32,13 +32,14 @@ const MAX_NODES = 3000;
  * Work out how the NPC would approach each visible enemy.
  * @param {object} snap      The battlefield snapshot (snapshot.js).
  * @param {number} reach     The longest reach among the NPC's melee attacks, in scene units (usually feet).
+ * @param {number} [budget]  How far it may move this turn: its speed, or more when it Dashes (planner.js movePlan).
  * @returns {Map<string, Approach>}   Keyed by the enemy's token id. Enemies it can't get to at all are left out.
  */
-export function findApproaches(snap, reach) {
+export function findApproaches(snap, reach, budget=snap.self.speed) {
   const { self, grid, enemies } = snap;
   const results = new Map();
   if ( grid.isGridless ) {
-    for ( const enemy of enemies ) results.set(enemy.id, straightApproach(snap, enemy, reach));
+    for ( const enemy of enemies ) results.set(enemy.id, straightApproach(snap, enemy, reach, budget));
     return results;
   }
 
@@ -115,7 +116,7 @@ export function findApproaches(snap, reach) {
       // its corners would leave nothing at all when the stretch is longer than the speed (the NPC stood still).
       let cut = 0;
       for ( let n = 1; n < route.length; n++ ) {
-        if ( routeCost(grid, route, n) > self.speed ) break;
+        if ( routeCost(grid, route, n) > budget ) break;
         cut = n;
       }
       while ( (cut > 0) && !freeToStop(route[cut]) ) cut--;
@@ -123,14 +124,14 @@ export function findApproaches(snap, reach) {
         (a, b) => passable(b) && !blockedByWall(self.token, doc, grid, a, b));
       const points = route.map(o => grid.getTopLeftPoint(o));
       const inReach = p => inReachOf(grid.getOffset(p), target);
-      results.set(target.enemy.id, finishWithFoundry(snap, points, target.goal.g, inReach));
+      results.set(target.enemy.id, finishWithFoundry(snap, points, target.goal.g, inReach, budget));
     }
 
     // Too far for the search: head straight for it and let Foundry stop it at walls. The real route is at least as
     // long as the search went (all of it if the queue ran dry, else the last space expanded), so report that rather
     // than the straight line: otherwise a far enemy behind a wall would look closer than one we found a route to.
     else if ( capped ) {
-      const approach = straightApproach(snap, target.enemy, reach);
+      const approach = straightApproach(snap, target.enemy, reach, budget);
       approach.totalCost = Math.max(approach.totalCost, queue.size ? searched : limit);
       results.set(target.enemy.id, approach);
     }
@@ -299,7 +300,7 @@ function within(snap, path, maxCost) {
  * Walk straight at the target and stop when within reach. Used on gridless scenes, and on grids for enemies
  * further away than the search goes.
  */
-function straightApproach(snap, enemy, reach) {
+function straightApproach(snap, enemy, reach, budget=snap.self.speed) {
   const { self, grid } = snap;
   const doc = self.tokenDoc;
   const pxPerUnit = grid.size / grid.distance;
@@ -329,7 +330,7 @@ function straightApproach(snap, enemy, reach) {
   const t = (dist - reachPx + 1) / dist;
   let dest = { x: doc.x + ((to.x - from.x) * t), y: doc.y + ((to.y - from.y) * t) };
   if ( !grid.isGridless ) dest = doc.getSnappedPosition(dest);
-  return finishWithFoundry(snap, [{ x: doc.x, y: doc.y }, { x: dest.x, y: dest.y }], totalCost, inReach);
+  return finishWithFoundry(snap, [{ x: doc.x, y: doc.y }, { x: dest.x, y: dest.y }], totalCost, inReach, budget);
 }
 
 /* -------------------------------------------- */

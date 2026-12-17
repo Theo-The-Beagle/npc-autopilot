@@ -524,7 +524,8 @@ function describeSuggestion(plan) {
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
     line = t("NPCAUTOPILOT.PCPlan.Flee", { action, distance: plan.moveCost, units });
   } else if ( plan.kind === "move" ) {
-    line = t("NPCAUTOPILOT.PCPlan.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) });
+    line = t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.PCPlan.DashTowards" : "NPCAUTOPILOT.PCPlan.MoveOnly",
+      { distance: plan.moveCost, units, target: esc(plan.targetName) });
   } else {
     // Nothing it can usefully do: say why, in the second person where we have the words.
     const key = plan.reason?.replace("NPCAUTOPILOT.Reason.", "NPCAUTOPILOT.PCPlan.Reason.");

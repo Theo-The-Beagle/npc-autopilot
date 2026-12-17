@@ -232,7 +232,8 @@
       "ExpectBonusHeal": "{name} heals {average} on average.",
       "Surrender": "<strong>Surrenders</strong>: it stops fighting and waits for the party to decide what happens to it.",
       "Legendary": "<strong>Legendary action</strong> ({name}, costs {cost}):",
-      "NotNow": "Not now"
+      "NotNow": "Not now",
+      "DashTowards": "Dash {distance} {units} towards <strong>{target}</strong> (can't reach anyone to attack this turn)."
     },
     "Status": {
       "running": "Playing…",
@@ -481,7 +482,8 @@
       "MoveHeal": "Move {distance} {units}, then {heal} on <strong>{target}</strong>.",
       "Yourself": "yourself",
       "BonusHeal": "Bonus action: {heal} on <strong>{target}</strong>.",
-      "BonusHealSelf": "Bonus action: {heal}."
+      "BonusHealSelf": "Bonus action: {heal}.",
+      "DashTowards": "Dash {distance} {units} towards <strong>{target}</strong> (you can't reach anyone to attack this turn)."
     },
     "Resist": {
       "Title": "Legendary Resistance ({left} left)",

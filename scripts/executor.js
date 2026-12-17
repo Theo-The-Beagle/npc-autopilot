@@ -270,7 +270,7 @@ async function executeMain(state, plan) {
     if ( !state.live ) return stopped();
     await step(state, delay);
   }
-  if ( (plan.kind === "flee") && (plan.fleeAction !== "bonus") ) {
+  if ( ((plan.kind === "flee") && (plan.fleeAction !== "bonus")) || ((plan.kind === "move") && (plan.fleeAction === "dash")) ) {
     // Disengage and Dash are actions every creature has, with no item on the sheet: a short chat line says so.
     await announce(tokenDoc, plan.fleeAction === "dash" ? "NPCAUTOPILOT.Chat.Dash" : "NPCAUTOPILOT.Chat.Disengage");
     result.fleeAction = plan.fleeAction;

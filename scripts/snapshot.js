@@ -40,6 +40,9 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   // Conditions (conditions.js). Prone: standing up costs half its speed, rounded down (both rule sets); at speed 0
   // it can't stand. Frightened by something we can't place: it stays where it is (it mustn't move closer to the
   // source, and we can't tell which way that is), and the card tells the GM.
+  // What the Dash action adds: its speed again (before standing up and before what it has already walked), or
+  // nothing if it can't move at all.
+  const dashExtra = speed;
   const conditions = readSelf(actor, tokenDoc.parent);
   conditions.standing = conditions.prone && (speed > 0);
   if ( conditions.standing ) speed -= Math.floor(speed / 2);
@@ -51,6 +54,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
   const int = Number(actor.system.abilities?.int?.value ?? 10);
   const type = actor.system.details?.type?.value ?? null;
   const self = { tokenDoc, token, actor, speed, moveAction, name: tokenDoc.name, conditions,
+    dashExtra: ((speed > 0) || (usedMovement > 0)) && (conditions.frightenedBy !== null) ? dashExtra : 0,
     ac: Number(actor.system.attributes?.ac?.value) || 10,
     hp: Number(hp.value) || 0, hpMax: Number(hp.max) || 0,
     int,

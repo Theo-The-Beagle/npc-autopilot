@@ -145,7 +145,8 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
       : t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashAction" : "NPCAUTOPILOT.Card.DisengageAction");
     line = t("NPCAUTOPILOT.Card.Flee", { action, distance: plan.moveCost, units });
   } else if ( plan.kind === "move" ) {
-    line = t("NPCAUTOPILOT.Card.MoveOnly", { distance: plan.moveCost, units, target: esc(plan.targetName) });
+    line = t(plan.fleeAction === "dash" ? "NPCAUTOPILOT.Card.DashTowards" : "NPCAUTOPILOT.Card.MoveOnly",
+      { distance: plan.moveCost, units, target: esc(plan.targetName) });
   } else if ( plan.kind === "surrender" ) {
     line = t("NPCAUTOPILOT.Card.Surrender");
   } else {

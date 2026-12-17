@@ -53,6 +53,7 @@ import { listAttacks, listSpells, listAreaFeatures, listHeals, listLegendary, pa
   saveFailChance, attacksPerAction } from "./actions.js";
 import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
+import { trackingOn, combatantForActor, readEconomy } from "./economy.js";
 
 /**
  * Weights for each tactics profile.
@@ -302,7 +303,16 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   // (A legendary action doesn't walk anywhere: it waits for a better moment.)
   if ( legendary ) return { ...plan, reason: "NPCAUTOPILOT.Reason.NoLegendary" };
   if ( stayPut ) return { ...plan, reason: "NPCAUTOPILOT.Reason.FellShort" };
-  return done(plan, movePlan(snap, ctx, approaches, targetId, gmChoice));
+  return done(plan, movePlan(snap, ctx, approaches, targetId, gmChoice, actionLeft(actor)));
+}
+
+/**
+ * Has it still got its action this turn? (Only known when "Track actions" is on; otherwise assume it has: the
+ * autopilot plans at the start of a turn.)
+ */
+function actionLeft(actor) {
+  const combatant = trackingOn() && combatantForActor(actor);
+  return combatant ? (readEconomy(combatant).action.left > 0) : true;
 }
 
 /* -------------------------------------------- */
@@ -775,7 +785,7 @@ function attackPlan(snap, ctx, pick, { gmChoice }) {
   return { kind: "attack", space: here.space, enemy, best, why: reasons, disengage };
 }
 
-function movePlan(snap, ctx, approaches, targetId, gmChoice) {
+function movePlan(snap, ctx, approaches, targetId, gmChoice, canDash=true) {
   // Head for the GM's target, or the nearest enemy. A creature that can only shoot heads for the nearest point
   // in range instead of walking up to it.
   let enemy = snap.enemies.find(e => e.id === (targetId ?? null)) ?? null;
@@ -791,16 +801,24 @@ function movePlan(snap, ctx, approaches, targetId, gmChoice) {
     approach = findApproaches(snap, ctx.longestRange).get(enemy.id) ?? approach;
   }
   if ( !enemy || !approach ) return { kind: "none", reason: "NPCAUTOPILOT.Reason.NoRoute" };
+  // Nobody to attack this turn, so its action is free: Dash (move its speed again) to get there sooner. Not when a
+  // normal move already reaches the target, and not if Dashing gets it no further (walls, a crowd in the way).
+  let dash = false;
+  if ( canDash && snap.self.dashExtra && !approach.arrives ) {
+    const reach = (ctx.canShoot && !ctx.attacks.some(a => a.type === "melee")) ? ctx.longestRange : ctx.closeReach;
+    const far = findApproaches(snap, reach, snap.self.speed + snap.self.dashExtra).get(enemy.id);
+    if ( far && (far.moveCost > approach.moveCost) ) { approach = far; dash = true; }
+  }
   // Frightened: no walking up to anyone if it would end closer to the source of its fear.
   const fear = snap.self.conditions.frightenedBy;
   if ( fear?.length ) {
     const start = { x: snap.self.tokenDoc.x, y: snap.self.tokenDoc.y };
     const closer = fear.some(src => distanceBetween(snap, approach.end, { tokenDoc: src })
       < distanceBetween(snap, start, { tokenDoc: src }));
-    if ( closer ) approach = { ...approach, waypoints: [], moveCost: 0, end: start };
+    if ( closer ) { approach = { ...approach, waypoints: [], moveCost: 0, end: start }; dash = false; }
   }
   return {
-    kind: approach.waypoints.length ? "move" : "none", enemy, approach,
+    kind: approach.waypoints.length ? "move" : "none", enemy, approach, dash,
     reason: (gmChoice && targetId) ? "NPCAUTOPILOT.Reason.GMChoiceOutOfReach" : "NPCAUTOPILOT.Reason.OutOfReach"
   };
 }
@@ -822,6 +840,7 @@ function finish(plan, choice, snap, ctx) {
       standUp: !!snap.self.conditions.standing,
       kind: choice.kind, targetId: enemy.id, targetName: enemy.name, targetAC: enemy.ac,
       waypoints: approach.waypoints, moveCost: Math.round(approach.moveCost), totalCost: Math.round(approach.totalCost),
+      fleeAction: choice.dash ? "dash" : null, // Dashing towards it: the executor announces the Dash and spends the action.
       gmChoice: choice.reason === "NPCAUTOPILOT.Reason.GMChoiceOutOfReach",
       reason: choice.reason, reasonData: { target: enemy.name, distance: Math.round(approach.totalCost), units }
     });
