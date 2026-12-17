@@ -132,7 +132,7 @@ function canWalk(doc) {
  * Every few seconds (the "seconds between steps" setting): wake the patrols near the party, check what each can see,
  * and move the rest one step.
  */
-async function tick() {
+export async function tick() {
   if ( busy || !game.user.isActiveGM || !game.ready || game.paused ) return;
   if ( !game.settings.get(MODULE_ID, "patrols") ) return;
   const scene = canvas.ready ? canvas.scene : null;
