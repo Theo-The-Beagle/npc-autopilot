@@ -400,7 +400,9 @@ function spaceInfo(snap, ctx, space) {
 function bestRoutineAt(snap, ctx, here, enemy) {
   const distance = distanceBetween(snap, here.point, enemy);
   let los; // Line of sight from this space, worked out only if a ranged attack needs it.
-  const sight = () => los ??= canSeeFrom(snap.self.token, snap.self.tokenDoc.getCenterPoint(here.point), enemy.token);
+  // Walls only: an enemy it can't see in the dark is still attacked, at disadvantage (enemy.unseen).
+  const sight = () => los ??= canSeeFrom(snap.self.token, snap.self.tokenDoc.getCenterPoint(here.point), enemy.token,
+    { ignoreLight: true });
 
   let best = null;
   for ( const way of ctx.ways ) {

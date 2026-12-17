@@ -106,7 +106,13 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     // Only what the NPC can actually see. A blinded creature still knows where (non-hidden, visible) enemies
     // are by sound, so walls don't hide them from it; it attacks at disadvantage (conditions.js).
     if ( !other.object ) continue;
-    if ( conditions.blinded ? (other.hidden || other.actor.statuses.has("invisible")) : !canSee(token, other.object) ) continue;
+    // In the dark (light.js), a creature that can't see an enemy still knows where it is unless it hid, like being
+    // blinded: it fights it at disadvantage ("unseen", conditions.attackEdge).
+    let unseen = false;
+    if ( conditions.blinded ? (other.hidden || other.actor.statuses.has("invisible")) : !canSee(token, other.object) ) {
+      if ( conditions.blinded || other.hidden || !canSeeFrom(token, token.center, other.object, { ignoreLight: true }) ) continue;
+      unseen = true;
+    }
 
     const a = other.actor;
     // How dangerous it is up close: its best melee attack (used for opportunity-attack risk), its reach, and
@@ -114,6 +120,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     const melee = listAttacks(a).filter(x => x.type === "melee");
     const best = melee.reduce((b, x) => (x.avgDamage > (b?.avgDamage ?? -1) ? x : b), null);
     enemies.push({
+      unseen,
       tokenDoc: other,
       token: other.object,
       actor: a,
@@ -251,9 +258,11 @@ export function canSee(viewer, other) {
  * @param {Token} viewer
  * @param {{x: number, y: number}} from
  * @param {Token} other
+ * @param {object} [options]
+ * @param {boolean} [options.ignoreLight]  Only walls, hiding and invisibility: not the light.
  * @returns {boolean}
  */
-export function canSeeFrom(viewer, from, other) {
+export function canSeeFrom(viewer, from, other, { ignoreLight=false }={}) {
   if ( other.document.hidden ) return false;
   const senses = viewer.actor?.system.attributes?.senses?.ranges ?? viewer.actor?.system.attributes?.senses ?? {};
   const specialSight = (Number(senses.truesight) > 0) || (Number(senses.blindsight) > 0);
@@ -271,7 +280,7 @@ export function canSeeFrom(viewer, from, other) {
     if ( blocked ) return false;
     // Light (light.js, setting "Light affects what creatures see"): darkness needs darkvision in range, magical
     // darkness needs blindsight, truesight or Devil's Sight. Only on the scene being viewed (the light is drawn there).
-    if ( lightRulesOn() && (scene === canvas.scene) ) {
+    if ( !ignoreLight && lightRulesOn() && (scene === canvas.scene) ) {
       const feet = (Math.hypot(destination.x - from.x, destination.y - from.y) / scene.grid.size) * scene.grid.distance;
       return canSeeInLight(viewer.actor, feet, lightAt(destination), lightAt(from));
     }

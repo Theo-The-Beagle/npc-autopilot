@@ -130,6 +130,7 @@ export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fe
 
   giveDis(rangedDisadvantage, "range");
   giveDis(self.blinded, "blinded");
+  giveDis(!self.blinded && !!enemy.unseen, "can't see it (dark)");
   giveDis(self.prone && !self.standing, "prone");
   giveDis(self.restrained, "restrained");
   giveDis(fearInSight || (self.frightenedBy === null), "frightened");
