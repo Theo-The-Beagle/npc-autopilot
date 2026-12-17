@@ -92,20 +92,23 @@ this turn, player characters and NPCs alike:
 ## Reaction pause
 
 With "Pause for player reactions" set to Attacks (or Attacks and spells), the autopilot stops when a creature the GM
-runs hits a character (after the attack roll, before damage), or is about to cast a spell. The GM gets a card listing
-the characters who can react and the reactions they could really use right now:
+runs hits a character (after the attack roll, before damage), after its damage lands, or (with Attacks and spells)
+just before it casts a spell. The GM gets a card listing the characters who can react and the reactions they could
+really use right now:
 
 - a spell must be prepared and have a slot left; a feature must have a use left; the character must be in range;
 - "Self" reactions (Shield, Uncanny Dodge, Parry) only for the character who was hit;
-- reactions to a spell being cast (Counterspell) only before a spell; the rest only on a hit;
+- Counterspell only before a spell; Hellish Rebuke and other "when you take damage" reactions only after damage, for
+  the characters who took it; the rest on the hit;
 - **Sentinel** (2014 or 2024, as Plutonium imports it): when a creature within 5 ft of the character hits someone else,
-  an attack with each of the character's melee weapons.
+  an attack with each of the character's melee weapons, marked "hits back".
 
-Each reaction on the card is a button that uses it for that character (dnd5e's usual dialog; the slot and the
-reaction are spent). The player also sees the choice at the top of their options window, which opens by itself, and
-can pick it there. The card shows who used what. Then the GM presses:
+Each reaction is a button that targets the right creature (the attacker or caster, unless the reaction is Self) and
+uses it (dnd5e's usual dialog; the slot and the reaction are spent; damage rolls from its chat card as normal). The
+player sees the same choice at the top of their options window, which opens by itself, with **Don't react**: once
+everyone listed has passed, the turn goes on by itself. The card shows who used what and who passed. The GM presses:
 
-- **Continue**: nothing changed.
+- **Pass / Continue**: nobody reacts, or the reaction only hits back (Sentinel, Hellish Rebuke).
 - **Blocked**: the attack misses (Shield, a parry), or the spell is countered: it isn't cast and no slot is spent.
 - **Half damage** (attacks): Uncanny Dodge and the like.
 
