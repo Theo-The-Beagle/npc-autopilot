@@ -495,6 +495,9 @@ async function makeAttack(state, attack, targetDoc, delay) {
       reactionMultiplier = 0.5;
       entry.halved = true;
     }
+    // A reaction used meanwhile may have targeted something else (Sentinel targets the attacker): the damage roll
+    // belongs to this target again.
+    targetDoc.object?.setTarget(true, { releaseOthers: true });
   }
   await step(state, delay);
 
@@ -542,6 +545,13 @@ async function makeAttack(state, attack, targetDoc, delay) {
   }
 
   await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier * reactionMultiplier, entry, downed);
+
+  // ---- Reaction pause after the damage (reactions.js): Hellish Rebuke and the like --------------------------------
+  if ( entry.applied && (entry.damage > 0) && state.live ) {
+    const choice = await pauseForReactions(state, { kind: "damaged", name: attack.name, damagedIds: [targetDoc.id],
+      damagedNames: [targetDoc.name] });
+    if ( choice === "gone" ) return { ...entry, stopped: state.stopReason ?? "turn" };
+  }
   return entry;
 }
 
@@ -875,6 +885,14 @@ async function playArea(state, plan, result, delay) {
     }
     for ( const e of entries.values() ) { delete e.downed; result.attacks.push(e); }
     if ( !state.live ) return stopped();
+
+    // ---- Reaction pause after the damage (reactions.js): Hellish Rebuke and the like, for everyone it hurt ------
+    const hurt = targets.filter(t => entries.get(t.id)?.applied && (entries.get(t.id).damage > 0));
+    if ( hurt.length ) {
+      const choice = await pauseForReactions(state, { kind: "damaged", name: area.name, damagedIds: hurt.map(t => t.id),
+        damagedNames: hurt.map(t => t.name) });
+      if ( choice === "gone" ) return stopped();
+    }
     return result;
   } finally {
     state.executing = false;

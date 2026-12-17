@@ -21,7 +21,7 @@ import { describeAttacks } from "./approval-card.js";
 import { runPlayerTurn } from "./turns.js";
 import { isEligible } from "./token-config.js";
 import { KINDS, trackingOn, readEconomy, spend, adjustExtra, setPerTurn, perTurn } from "./economy.js";
-import { describePause } from "./reactions.js";
+import { describePause, hitsBack, targetFor } from "./reactions.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -863,7 +863,9 @@ export class PlayerOptions extends ApplicationV2 {
     const actor = this.tokenDoc?.actor;
     if ( !actor?.isOwner ) return;
     const activity = actor.items.get(target.dataset.itemId)?.system.activities?.get(target.dataset.activityId);
-    if ( activity ) await activity.use({ event });
+    if ( !activity ) return;
+    targetFor(target.dataset.targetId || null); // A reaction aimed at the attacker or caster: target it first.
+    await activity.use({ event });
   }
 }
 
@@ -894,7 +896,7 @@ function pauseHTML(pause, canUse) {
   const options = entry.used
     ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Pause.Used", { name: esc(entry.used) })}</div>`
     : entry.options.map(o => `<button type="button" data-action="use" data-item-id="${o.itemId}"
-        data-activity-id="${o.activityId}" ${canUse ? "" : "disabled"}>${esc(o.name)}</button>`).join(" ");
+        data-activity-id="${o.activityId}" data-target-id="${o.targetId ?? ""}" ${canUse ? "" : "disabled"}>${esc(o.name)}${hitsBack(info, o)}</button>`).join(" ");
   return `<div class="npca-pause">
     <div class="npca-suggestion-head"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Pause.PlayerTitle")}</div>
     <div>${describePause(info, { forPlayer: true })}</div>
