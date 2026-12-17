@@ -122,7 +122,8 @@ goblin boss: bullies the weak, runs when it goes badly"). On its turn the autopi
 has, the same list behind Next option: each target and way of attacking, area spells, heals, pulling back, or which
 enemy to head for. Then it asks a language model to pick one, in character. The model sees what the creature
 knows: its own health, the enemies it can see (how hurt they look, how far, casting or concentrating) and its allies.
-It never sees exact enemy HP or AC.
+It never sees exact enemy HP or AC. Pulling back is always on its list for creatures that can flee (not mindless, not
+"Fights to the death"), so a cowardly personality can run before the morale rules would make it.
 
 The model can only pick from the list, so whatever it picks is a legal turn, built by the planner as usual. The card
 shows **Chosen by the AI**, with its reason and any line the creature says. With **Creatures speak their AI lines** on,
@@ -140,6 +141,13 @@ OpenAI chat format works: LiteLLM, OpenAI, OpenRouter, or a model on your own co
   you run the game from. Leave it empty for servers that need none.
 - **Timeout:** how long to wait for an answer (default 10 seconds).
 - **Test the connection** sends a tiny request and says whether a good answer came back.
+
+**Ollama on the same computer as Foundry (free, no key):** install a model (`ollama pull qwen2.5:7b` answers in under a
+second on an 8 GB graphics card), then set the Windows user environment variables `OLLAMA_ORIGINS` to your Foundry
+address (for example `https://foundry.example.com`) and `OLLAMA_KEEP_ALIVE` to `2h`, and restart Ollama. Server
+address `http://localhost:11434`, model `qwen2.5:7b`, timeout 20. This only works while the GM's browser is on that
+computer. The model is loaded when a combat with an AI creature starts, so the first turn isn't slow. "Thinking"
+models (DeepSeek R1, Qwen 3) work, but are much slower.
 
 The request is sent from the GM's browser, so the server must allow requests from your Foundry page (CORS). LiteLLM
 and OpenRouter do; for Ollama, set `OLLAMA_ORIGINS` to your Foundry address. If Foundry is on https, the server must be
