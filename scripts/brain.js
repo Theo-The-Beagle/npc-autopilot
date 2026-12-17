@@ -208,8 +208,26 @@ export function endpoint() {
  * (AbortError) or an answer with no JSON in it.
  * @param {{role: string, content: string}[]} messages
  */
-export async function ask(messages) {
+/**
+ * The sign-in header for the AI server, from this browser's saved settings:
+ * - a Cloudflare Access service token (client ID and secret), for a server behind Cloudflare Access. It is sent in
+ *   the Authorization header as {"cf-access-client-id": ..., "cf-access-client-secret": ...}; the Access application
+ *   must be told to read service tokens from that header (README, "Locking the server with Cloudflare Access").
+ *   Authorization is used, not Cloudflare's usual CF-Access-Client-Id/Secret pair, because browsers only send extra
+ *   headers the server agrees to, and servers such as Ollama agree to Authorization but not to Cloudflare's names.
+ * - otherwise an API key, as "Bearer <key>" (OpenAI, OpenRouter, LiteLLM).
+ * @returns {object}
+ */
+function authHeaders() {
+  const id = game.settings.get(MODULE_ID, "aiAccessId");
+  const secret = game.settings.get(MODULE_ID, "aiAccessSecret");
+  if ( id && secret ) return { Authorization: JSON.stringify({ "cf-access-client-id": id, "cf-access-client-secret": secret }) };
   const key = game.settings.get(MODULE_ID, "aiKey");
+  return key ? { Authorization: `Bearer ${key}` } : {};
+}
+
+export async function ask(messages) {
+  const headers = authHeaders();
   const seconds = Number(game.settings.get(MODULE_ID, "aiTimeout")) || 10;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), seconds * 1000);
@@ -219,7 +237,7 @@ export async function ask(messages) {
   const send = strict => fetch(endpoint(), {
     method: "POST",
     signal: controller.signal,
-    headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    headers: { "Content-Type": "application/json", ...headers },
     body: JSON.stringify({ model: game.settings.get(MODULE_ID, "aiModel"), messages, temperature: 0.7, max_tokens: 1500,
       ...(strict ? { response_format: { type: "json_object" } } : {}) })
   });
@@ -319,6 +337,7 @@ export class AISettings extends foundry.applications.api.ApplicationV2 {
   async _renderHTML() {
     const esc = foundry.utils.escapeHTML;
     const hasKey = !!game.settings.get(MODULE_ID, "aiKey");
+    const hasSecret = !!game.settings.get(MODULE_ID, "aiAccessSecret");
     return `
       <p class="hint">${t("NPCAUTOPILOT.AI.MenuHint")}</p>
       <div class="form-group">
@@ -337,6 +356,17 @@ export class AISettings extends foundry.applications.api.ApplicationV2 {
       </div>
       ${hasKey ? `<div class="form-group"><label>${t("NPCAUTOPILOT.AI.ClearKey")}</label><input type="checkbox" name="clearKey"></div>` : ""}
       <p class="hint">${t("NPCAUTOPILOT.AI.KeyHint")}</p>
+      <div class="form-group">
+        <label>${t("NPCAUTOPILOT.AI.AccessId")}</label>
+        <input type="text" name="accessId" value="${esc(game.settings.get(MODULE_ID, "aiAccessId"))}" autocomplete="off">
+      </div>
+      <div class="form-group">
+        <label>${t("NPCAUTOPILOT.AI.AccessSecret")}</label>
+        <input type="password" name="accessSecret" value="" autocomplete="off"
+          placeholder="${t(hasSecret ? "NPCAUTOPILOT.AI.KeySaved" : "NPCAUTOPILOT.AI.AccessNone")}">
+      </div>
+      ${hasSecret ? `<div class="form-group"><label>${t("NPCAUTOPILOT.AI.ClearAccess")}</label><input type="checkbox" name="clearAccess"></div>` : ""}
+      <p class="hint">${t("NPCAUTOPILOT.AI.AccessHint")}</p>
       <div class="form-group">
         <label>${t("NPCAUTOPILOT.AI.Timeout")}</label>
         <input type="number" name="timeout" min="2" max="60" step="1" value="${Number(game.settings.get(MODULE_ID, "aiTimeout")) || 10}">
@@ -359,6 +389,14 @@ export class AISettings extends foundry.applications.api.ApplicationV2 {
     await game.settings.set(MODULE_ID, "aiTimeout", Math.max(2, Number(data.timeout) || 10));
     if ( data.clearKey ) await game.settings.set(MODULE_ID, "aiKey", "");
     else if ( data.key ) await game.settings.set(MODULE_ID, "aiKey", String(data.key).trim());
+    // The Cloudflare Access service token: also this browser only.
+    if ( data.clearAccess ) {
+      await game.settings.set(MODULE_ID, "aiAccessId", "");
+      await game.settings.set(MODULE_ID, "aiAccessSecret", "");
+    } else {
+      await game.settings.set(MODULE_ID, "aiAccessId", String(data.accessId ?? "").trim());
+      if ( data.accessSecret ) await game.settings.set(MODULE_ID, "aiAccessSecret", String(data.accessSecret).trim());
+    }
   }
 
   /** Test: save what's in the form first, then send a tiny request and say what came back. */

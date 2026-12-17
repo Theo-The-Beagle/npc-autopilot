@@ -532,7 +532,12 @@
       "Flee": "Pull back out of reach (it is badly hurt or its side is losing)",
       "Surrender": "Give up and surrender",
       "Towards": "Head towards {name}",
-      "PullBack": "Pull back out of reach (Dash or Disengage away from the enemies)"
+      "PullBack": "Pull back out of reach (Dash or Disengage away from the enemies)",
+      "AccessId": "Cloudflare Access client ID",
+      "AccessSecret": "Cloudflare Access client secret",
+      "AccessNone": "None saved (leave empty if the server isn't behind Cloudflare Access)",
+      "ClearAccess": "Remove the saved Cloudflare Access token",
+      "AccessHint": "Only for a server you have locked with Cloudflare Access (see the README). Kept in this browser only, like the key. When both are filled in, they are sent instead of the API key."
     },
     "Brain": {
       "rules": "Rules",

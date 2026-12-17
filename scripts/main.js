@@ -146,6 +146,9 @@ Hooks.once("init", () => {
   game.settings.register(MODULE_ID, "aiModel", { scope: "world", config: false, type: String, default: "" });
   game.settings.register(MODULE_ID, "aiTimeout", { scope: "world", config: false, type: Number, default: 10 });
   game.settings.register(MODULE_ID, "aiKey", { scope: "client", config: false, type: String, default: "" });
+  // A Cloudflare Access service token for a server behind Cloudflare Access (brain.js, authHeaders). Browser only.
+  game.settings.register(MODULE_ID, "aiAccessId", { scope: "client", config: false, type: String, default: "" });
+  game.settings.register(MODULE_ID, "aiAccessSecret", { scope: "client", config: false, type: String, default: "" });
   // The creature says the AI's line out loud (an in-character chat message everyone sees). Off by default.
   game.settings.register(MODULE_ID, "aiSpeak", {
     name: "NPCAUTOPILOT.Settings.AISpeak.Name",

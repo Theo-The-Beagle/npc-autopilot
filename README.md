@@ -149,6 +149,18 @@ address `http://localhost:11434`, model `qwen2.5:7b`, timeout 20. This only work
 computer. The model is loaded when a combat with an AI creature starts, so the first turn isn't slow. "Thinking"
 models (DeepSeek R1, Qwen 3) work, but are much slower.
 
+To use it from other computers too, put Ollama on a public address with a Cloudflare Tunnel (service
+`http://localhost:11434`, HTTP Host Header `localhost:11434`), and lock it as below.
+
+**Locking the server with Cloudflare Access:** without a lock, anyone who finds the address can use your server.
+1. Zero Trust → Access → Service auth → Service Tokens → **Create Service Token**. Copy the client ID and client
+   secret (the secret is shown once).
+2. Access → Applications → **Add an application** → Self-hosted, with your AI address (for example
+   `ai.example.com`). Add a policy with the action **Service Auth** and the rule **Service Token** = the token from step 1.
+3. In the application's advanced settings: turn on **Bypass OPTIONS requests to origin** (the browser's CORS check
+   must reach the server), and set the service token header name to **Authorization**.
+4. In Foundry, AI brain settings: paste the client ID and client secret, Save, and Test the connection.
+
 The request is sent from the GM's browser, so the server must allow requests from your Foundry page (CORS). LiteLLM
 and OpenRouter do; for Ollama, set `OLLAMA_ORIGINS` to your Foundry address. If Foundry is on https, the server must be
 https too, unless it's on the same computer (localhost).
