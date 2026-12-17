@@ -286,7 +286,8 @@ export function canSeeFrom(viewer, from, other, { ignoreLight=false }={}) {
     // Light (light.js, setting "Light affects what creatures see"): darkness needs darkvision in range, magical
     // darkness needs blindsight, truesight or Devil's Sight. Only on the scene being viewed (the light is drawn there).
     if ( !ignoreLight && lightRulesOn() && (scene === canvas.scene) ) {
-      const feet = (Math.hypot(destination.x - from.x, destination.y - from.y) / scene.grid.size) * scene.grid.distance;
+      // Grid distance, as the game measures it (a straight line is a little longer on diagonals).
+      const feet = canvas.grid.measurePath([from, destination]).distance;
       return canSeeInLight(viewer.actor, feet, lightAt(destination), lightAt(from));
     }
     return true;
