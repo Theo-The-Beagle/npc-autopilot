@@ -28,7 +28,11 @@
       "PCHint": "A player character: the autopilot moves it and rolls its attacks for it. Saves and death saves stay with its player.",
       "FightToDeath": "Fights to the death",
       "Surrendered": "Surrendered",
-      "MoraleHint": "Fights to the death: it never flees or surrenders. Surrendered: it has given up, so it takes no turns and no autopilot attacks it; untick to have it fight again."
+      "MoraleHint": "Fights to the death: it never flees or surrenders. Surrendered: it has given up, so it takes no turns and no autopilot attacks it; untick to have it fight again.",
+      "Brain": "Brain",
+      "Personality": "Personality (for the AI)",
+      "PersonalityPlaceholder": "e.g. Cruel goblin boss: bullies the weak, runs when it goes badly",
+      "BrainHint": "AI: the AI brain picks this creature's turn from the same options, playing it in character (set it up in the module settings). Rules: the autopilot's own choice. Confirm mode is a good idea with the AI."
     },
     "Toggle": {
       "Title": "NPC Autopilot (Ctrl+Alt+N)",
@@ -157,6 +161,10 @@
       "LegendaryResistance": {
         "Name": "Legendary resistance",
         "Hint": "When a creature on Confirm or Auto fails a saving throw and has Legendary Resistance left, the autopilot weighs whether to succeed instead. Auto: it decides and says so in chat. Confirm (or a save it can't read): a card gives its advice with Resist / Accept buttons. Off: you use dnd5e's Resist button yourself."
+      },
+      "AISpeak": {
+        "Name": "Creatures speak their AI lines",
+        "Hint": "When the AI brain gives a creature a line to say, post it in chat as that creature (everyone sees it), with a speech bubble. Off: the line only shows on the GM's card."
       }
     },
     "Reason": {
@@ -496,6 +504,37 @@
         "accepted": "Failure accepted.",
         "gone": "The save or the creature is no longer there."
       }
+    },
+    "AI": {
+      "MenuName": "AI brain",
+      "MenuLabel": "Set up the AI brain",
+      "MenuHintShort": "The server, model and key for tokens set to Brain: AI. Any server that speaks the OpenAI chat format works (LiteLLM, OpenAI, OpenRouter, Ollama, LM Studio).",
+      "MenuTitle": "NPC Autopilot: AI brain",
+      "MenuHint": "Tokens set to Brain: AI ask this server to choose their turn from the options the autopilot has worked out, in character. Without a server, or if it doesn't answer in time, they play by the rules as usual.",
+      "Url": "Server address",
+      "UrlHint": "The server's address, for example https://litellm.example.com (or …/v1). It must accept requests from this Foundry page (CORS) and, as Foundry is on https, be https too (or localhost).",
+      "Model": "Model",
+      "Key": "API key",
+      "KeySaved": "A key is saved in this browser (type to replace it)",
+      "KeyNone": "No key saved (leave empty if the server needs none)",
+      "ClearKey": "Remove the saved key",
+      "KeyHint": "The key is kept in this browser only, never in the world, so players never receive it. Set it on each computer the GM runs the game from.",
+      "Timeout": "Timeout (seconds)",
+      "Test": "Test the connection",
+      "TestOK": "AI brain: {model} answered.",
+      "TestFailed": "AI brain: no good answer ({error}).",
+      "NotSetUp": "AI brain: no server set up (Configure Settings > NPC Autopilot > Set up the AI brain), so the rules chose.",
+      "TimedOut": "AI brain: no answer in time, so the rules chose.",
+      "Failed": "AI brain: the call failed (see the console), so the rules chose.",
+      "NotAnOption": "AI brain: its answer wasn't one of the options, so the rules chose.",
+      "Chose": "Chosen by the AI ({model}):",
+      "Flee": "Pull back out of reach (it is badly hurt or its side is losing)",
+      "Surrender": "Give up and surrender",
+      "Towards": "Head towards {name}"
+    },
+    "Brain": {
+      "rules": "Rules",
+      "ai": "AI"
     }
   }
 }

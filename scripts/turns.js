@@ -11,6 +11,7 @@
  * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
  * GM and a Claude session, the turn is only ever played once.
  */
+import { chooseWithAI, speak } from "./brain.js";
 import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
@@ -129,7 +130,11 @@ async function startTurn(combat, combatant, prior=null, current=null) {
   }
   if ( !state.live ) return;
 
-  const plan = buildPlan(tokenDoc, combat);
+  // The planner's plan; for a token set to Brain "AI", the language model picks one of the planner's options instead
+  // (brain.js; falls back to this plan if the model can't be used).
+  let plan = buildPlan(tokenDoc, combat);
+  plan = await chooseWithAI(tokenDoc, combat, plan, { live: () => state.live });
+  if ( !state.live ) return;
 
   if ( mode === MODES.CONFIRM ) {
     const message = await postCard(plan, { status: STATUS.PENDING, mode });
@@ -322,6 +327,7 @@ async function runAndLog(state, plan, mode, cardId) {
   }
 
   if ( cardId ) await updateCard(cardId, { plan, status: STATUS.RUNNING });
+  await speak(state.tokenDoc, plan); // The AI's line, if it gave one and "Creatures speak their AI lines" is on.
   // A save spell waiting on the target's saving throw: say so on the card, with the GM's "Failed" / "Saved"
   // buttons. In Auto mode there's no card yet, so post one now (the result is written onto it afterwards).
   // Two saves can start waiting at the same moment (an area catching two characters): the second waits for the
@@ -403,8 +409,10 @@ export async function onCardAction(message, action, targetId) {
     switch ( action ) {
       case "play": {
         // Plan again from the board as it is now, picking the same choice the card shows if it's still possible.
-        const fresh = buildPlan(tokenDoc, combat, { targetId: plan.gmChoice ? plan.targetId : undefined,
-          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank });
+        // A plan the AI chose keeps its reason and line, and its target if it was "head for that one".
+        const fresh = buildPlan(tokenDoc, combat, { targetId: (plan.gmChoice || plan.aiTarget) ? plan.targetId : undefined,
+          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank, skipFlee: !!plan.ai && (plan.choice !== "flee") });
+        if ( plan.ai && (fresh.choice === plan.choice) ) Object.assign(fresh, { ai: plan.ai, aiTarget: plan.aiTarget });
         await runAndLog(state, fresh, card.mode, message.id);
         break;
       }

@@ -163,6 +163,12 @@ export function renderCard({ plan, status, mode, result, waiting=null }) {
   let why = "";
   if ( plan.why?.length ) why = t("NPCAUTOPILOT.Card.Why", { reasons: plan.why.map(w => t(w.key, safe(w.data))).join("; ") });
   else if ( plan.reason ) why = t(plan.reason, safe(plan.reasonData));
+  // Chosen by the AI brain (brain.js): its reason, and the line the creature says, if any.
+  if ( plan.ai ) {
+    why = `<span class="npca-ai"><i class="fa-solid fa-brain"></i> ${t("NPCAUTOPILOT.AI.Chose", { model: esc(plan.ai.model) })}`
+      + `${plan.ai.why ? ` ${esc(plan.ai.why)}` : ""}${plan.ai.say ? ` <em>“${esc(plan.ai.say)}”</em>` : ""}</span>`
+      + (why ? `<br><span class="npca-dim">${why}</span>` : "");
+  }
 
   // ---- The expected result: "Expect about 7 damage. Longbow +4 vs AC 15: 50%, 50%." -------------------------------
   let expect = "";

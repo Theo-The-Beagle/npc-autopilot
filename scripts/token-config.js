@@ -5,6 +5,7 @@
  * differently, and copying a configured token copies its settings.
  */
 import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
+import { BRAIN_FLAGS, BRAINS, getBrain, getPersonality } from "./brain.js";
 import { listAttacks, listSpells } from "./actions.js";
 
 /* -------------------------------------------- */
@@ -156,6 +157,19 @@ export async function openTokenSettings(tokenDoc) {
     </div>
     <p class="hint">${t("NPCAUTOPILOT.Dialog.MoraleHint")}</p>`;
 
+  // The AI brain (brain.js; NPCs only): Rules or AI, and the GM's personality note for the AI.
+  const brain = getBrain(tokenDoc);
+  const brainBox = isPlayerCharacter(tokenDoc.actor) ? "" : `
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Brain")}</label>
+      <select name="brain">${Object.values(BRAINS).map(b => option(b, brain, t(`NPCAUTOPILOT.Brain.${b}`))).join("")}</select>
+    </div>
+    <div class="form-group stacked">
+      <label>${t("NPCAUTOPILOT.Dialog.Personality")}</label>
+      <textarea name="personality" rows="2" placeholder="${t("NPCAUTOPILOT.Dialog.PersonalityPlaceholder")}">${foundry.utils.escapeHTML(getPersonality(tokenDoc))}</textarea>
+    </div>
+    <p class="hint">${t("NPCAUTOPILOT.Dialog.BrainHint")}</p>`;
+
   const content = `
     <div class="form-group">
       <label>${t("NPCAUTOPILOT.Dialog.Mode")}</label>
@@ -169,6 +183,7 @@ export async function openTokenSettings(tokenDoc) {
     </div>
     <p class="hint">${t("NPCAUTOPILOT.Dialog.TacticsHint")}</p>
     ${morale}
+    ${brainBox}
     ${appliesTo}`;
 
   // DialogV2.input resolves to the form's values, or null if the dialog was closed.
@@ -189,6 +204,10 @@ export async function openTokenSettings(tokenDoc) {
     if ( morale && !isPlayerCharacter(doc.actor) ) {
       update[`flags.${MODULE_ID}.${FLAGS.FIGHT_TO_DEATH}`] = !!data.fightToDeath;
       update[`flags.${MODULE_ID}.${FLAGS.SURRENDERED}`] = !!data.surrendered;
+    }
+    if ( brainBox && !isPlayerCharacter(doc.actor) ) {
+      update[`flags.${MODULE_ID}.${BRAIN_FLAGS.BRAIN}`] = data.brain;
+      update[`flags.${MODULE_ID}.${BRAIN_FLAGS.PERSONALITY}`] = String(data.personality ?? "").trim();
     }
     return update;
   });

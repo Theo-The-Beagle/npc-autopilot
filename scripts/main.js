@@ -18,6 +18,7 @@ import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConc
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
 import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
+import { AISettings } from "./brain.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -128,6 +129,31 @@ Hooks.once("init", () => {
       all: "NPCAUTOPILOT.Settings.ReactionPause.All"
     },
     default: "off"
+  });
+
+  // AI brain (Stage 7): any server that speaks the OpenAI chat format (LiteLLM, OpenAI, OpenRouter, Ollama...).
+  // The address, model and timeout are world settings, changed from a GM-only menu (brain.js AISettings). The key is
+  // a "client" setting: it stays in the GM's own browser, so players never receive it with the world's settings.
+  game.settings.registerMenu(MODULE_ID, "aiMenu", {
+    name: "NPCAUTOPILOT.AI.MenuName",
+    label: "NPCAUTOPILOT.AI.MenuLabel",
+    hint: "NPCAUTOPILOT.AI.MenuHintShort",
+    icon: "fa-solid fa-brain",
+    type: AISettings,
+    restricted: true
+  });
+  game.settings.register(MODULE_ID, "aiUrl", { scope: "world", config: false, type: String, default: "" });
+  game.settings.register(MODULE_ID, "aiModel", { scope: "world", config: false, type: String, default: "" });
+  game.settings.register(MODULE_ID, "aiTimeout", { scope: "world", config: false, type: Number, default: 10 });
+  game.settings.register(MODULE_ID, "aiKey", { scope: "client", config: false, type: String, default: "" });
+  // The creature says the AI's line out loud (an in-character chat message everyone sees). Off by default.
+  game.settings.register(MODULE_ID, "aiSpeak", {
+    name: "NPCAUTOPILOT.Settings.AISpeak.Name",
+    hint: "NPCAUTOPILOT.Settings.AISpeak.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: false
   });
 
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
