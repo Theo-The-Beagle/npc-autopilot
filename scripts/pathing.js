@@ -241,20 +241,54 @@ function finishWithFoundry(snap, points, totalCost, inReach, maxCost=snap.self.s
   if ( (simplified.length < 2) || (maxCost <= 0) ) return stay;
   simplified[0] = here; // Start exactly where the token stands, even if it isn't perfectly snapped to the grid.
 
-  // Foundry 14: Token#findMovementPath(waypoints, {constrainOptions}) returns a job whose `result` is the path.
-  // The first waypoint is the current position. maxCost stops it at the NPC's speed, counting difficult terrain.
-  // `action`: "fly" for a creature that flies faster than it walks (snapshot.js), so Foundry and dnd5e measure and
-  // show it as flying.
-  const job = self.token.findMovementPath(simplified.map((p, n) => ({ ...p, explicit: n > 0, action: self.moveAction })), {
-    constrainOptions: { maxCost }
-  });
-  const path = job.result ?? [];
+  // Foundry 14: Token#findMovementPath(waypoints) returns a job whose `result` is the path; the first waypoint is
+  // the current position. `action`: "fly" for a creature that flies faster than it walks (snapshot.js), so Foundry
+  // and dnd5e measure and show it as flying.
+  // No maxCost here: given one, Foundry refuses the whole route when its end costs more than that, rather than
+  // stopping part-way. That happens whenever the real cost is higher than our estimate: difficult terrain, or a
+  // large creature crossing another creature's space (dnd5e makes that difficult terrain).
+  const job = self.token.findMovementPath(simplified.map((p, n) => ({ ...p, explicit: n > 0, action: self.moveAction })));
+  const path = within(snap, job.result ?? [], maxCost);
   if ( path.length < 2 ) return stay;
 
   const moveCost = self.token.measureMovementPath(path).cost;
   const last = path.at(-1);
   const end = { x: last.x, y: last.y };
   return { waypoints: path.slice(1), moveCost, totalCost, arrives: inReach(end), end };
+}
+
+/**
+ * The longest start of a path that Foundry says costs no more than maxCost and ends where the NPC can stop (no other
+ * creature in the spaces it would cover). On square grids the path is first broken into single squares, so it can
+ * stop part-way along a straight stretch.
+ * @param {object} snap
+ * @param {object[]} path    Foundry's path, the current position first.
+ * @param {number} maxCost
+ * @returns {object[]}
+ */
+function within(snap, path, maxCost) {
+  if ( path.length < 2 ) return path;
+  const { self, grid } = snap;
+  const doc = self.tokenDoc;
+  const steps = [path[0]];
+  for ( let n = 1; n < path.length; n++ ) {
+    const from = path[n - 1];
+    const to = path[n];
+    const count = grid.isSquare ? Math.round(Math.max(Math.abs(to.x - from.x), Math.abs(to.y - from.y)) / grid.size) : 1;
+    const straight = (to.x === from.x) || (to.y === from.y) || (Math.abs(to.x - from.x) === Math.abs(to.y - from.y));
+    if ( (count > 1) && straight ) {
+      for ( let i = 1; i < count; i++ ) steps.push({ ...to, x: Math.round(from.x + ((to.x - from.x) * i / count)),
+        y: Math.round(from.y + ((to.y - from.y) * i / count)) });
+    }
+    steps.push(to);
+  }
+  const free = p => grid.isGridless || cellsAt(doc, grid, grid.getOffset(p)).every(c => !snap.occupied.has(`${c.i},${c.j}`));
+  for ( let n = steps.length - 1; n > 0; n-- ) {
+    if ( !free(steps[n]) ) continue;
+    const part = steps.slice(0, n + 1);
+    if ( self.token.measureMovementPath(part).cost <= maxCost ) return part;
+  }
+  return [path[0]];
 }
 
 /* -------------------------------------------- */
