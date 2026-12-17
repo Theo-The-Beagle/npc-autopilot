@@ -131,6 +131,9 @@ export function attackEdge(self, enemy, distance, { rangedDisadvantage=false, fe
   giveDis(rangedDisadvantage, "range");
   giveDis(self.blinded, "blinded");
   giveDis(!self.blinded && !!enemy.unseen, "can't see it (dark)");
+  // Rules (both versions): attacking a creature that can't see you has advantage. If neither can see the other,
+  // advantage and disadvantage cancel out: a straight roll.
+  giveAdv(!!enemy.cantSeeUs, "it can't see us (dark)");
   giveDis(self.prone && !self.standing, "prone");
   giveDis(self.restrained, "restrained");
   giveDis(fearInSight || (self.frightenedBy === null), "frightened");

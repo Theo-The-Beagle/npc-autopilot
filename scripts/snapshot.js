@@ -113,6 +113,10 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
       if ( conditions.blinded || other.hidden || !canSeeFrom(token, token.center, other.object, { ignoreLight: true }) ) continue;
       unseen = true;
     }
+    // And the other way: it can't see us because of the light (we stand in darkness beyond its darkvision, or in
+    // magical darkness), though nothing else hides us: we attack it with advantage (conditions.attackEdge).
+    const cantSeeUs = !conditions.invisible && canSeeFrom(other.object, other.object.center, token, { ignoreLight: true })
+      && !canSeeFrom(other.object, other.object.center, token);
 
     const a = other.actor;
     // How dangerous it is up close: its best melee attack (used for opportunity-attack risk), its reach, and
@@ -121,6 +125,7 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     const best = melee.reduce((b, x) => (x.avgDamage > (b?.avgDamage ?? -1) ? x : b), null);
     enemies.push({
       unseen,
+      cantSeeUs,
       tokenDoc: other,
       token: other.object,
       actor: a,

@@ -176,8 +176,8 @@ Hooks.once("init", () => {
   patrolSetting("patrolPause", Boolean, true);
 
   // Light (light.js). The zone buttons are always there for the GM; these decide what the module does with light.
-  patrolSetting("lightRules", Boolean, false);
-  patrolSetting("lightSpellsOn", Boolean, false);
+  patrolSetting("lightRules", Boolean, true);
+  patrolSetting("lightSpellsOn", Boolean, true);
   patrolSetting("lightSpells", String, "");
 
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some

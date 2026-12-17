@@ -199,12 +199,13 @@ The first time, the scene's global light is switched on and set to light only br
 are dark unless a light source or darkvision shows them. Zones are ordinary Regions: move, resize or delete them on the
 Regions layer.
 
-**Light affects what creatures see** (setting, off by default): patrols and the combat autopilot only see creatures in
+**Light affects what creatures see** (setting, on by default): patrols and the combat autopilot only see creatures in
 bright or dim light; in darkness only with darkvision (or blindsight, truesight) in range; in magical darkness only with
 blindsight, truesight or Devil's Sight. A creature that can't see an enemy because of the dark still knows where it is
-(unless it hid) and attacks it at disadvantage. A patrol doesn't spot a player character it can't see.
+(unless it hid) and attacks it at disadvantage; one that the target can't see attacks with advantage, and when
+neither can see the other the two cancel out. A patrol doesn't spot a player character it can't see.
 
-**Spells change the light** (setting, off by default): when cast, Darkness makes magical darkness on its area; Daylight
+**Spells change the light** (setting, on by default): when cast, Darkness makes magical darkness on its area; Daylight
 makes bright light 60 ft and dim 60 ft more, and removes overlapping Darkness of 3rd level or lower; Light gives the
 targeted token (or the caster) bright light 20 ft and dim 20 ft more. Add your own in **More light spells**, e.g.
 `Continual Flame: bright 20, dim 20; Shadow Blade: darkness 10`. The light goes when the spell's area is removed, when
@@ -230,8 +231,8 @@ concentration ends, or when its duration has passed in game time.
 | Set up the AI brain (menu) | none | Server address, model, timeout and API key (key kept in the GM's browser only) |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
-| Light affects what creatures see | Off | Darkness, dim light and magical darkness limit what patrols and the autopilot see |
-| Spells change the light | Off | Darkness, Daylight, Light and your own list add their light or darkness when cast |
+| Light affects what creatures see | On | Darkness, dim light and magical darkness limit what patrols and the autopilot see |
+| Spells change the light | On | Darkness, Daylight, Light and your own list add their light or darkness when cast |
 | More light spells | none | Your own light spells: `Name: bright 20, dim 20; Other: darkness 10` |
 | Patrols | Off | Out of combat, NPCs set to patrol walk their route or wander, and react when they see a player character |
 | Patrols: seconds between steps / feet per step | 2 / 10 | How often and how far patrols walk |
