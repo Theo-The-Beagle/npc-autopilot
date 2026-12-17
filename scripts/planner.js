@@ -797,15 +797,18 @@ function movePlan(snap, ctx, approaches, targetId, gmChoice, canDash=true) {
       if ( a && (!approach || (a.totalCost < approach.totalCost)) ) { enemy = e; approach = a; }
     }
   }
-  if ( enemy && ctx.canShoot && !ctx.attacks.some(a => a.type === "melee") ) {
-    approach = findApproaches(snap, ctx.longestRange).get(enemy.id) ?? approach;
-  }
+  // How close it means to get: into range for a creature that fights from a distance (only ranged attacks, or tactics
+  // that keep away: caster, archer, skirmisher, coward), else into melee reach. It stops at normal range, where its
+  // attacks have no disadvantage.
+  const shooter = ctx.canShoot && (!ctx.attacks.some(a => a.type === "melee") || (ctx.profile.keepAway > 0));
+  const reach = shooter ? ctx.longestRange : ctx.closeReach;
+  if ( enemy && shooter ) approach = findApproaches(snap, reach).get(enemy.id) ?? approach;
   if ( !enemy || !approach ) return { kind: "none", reason: "NPCAUTOPILOT.Reason.NoRoute" };
-  // Nobody to attack this turn, so its action is free: Dash (move its speed again) to get there sooner. Not when a
-  // normal move already reaches the target, and not if Dashing gets it no further (walls, a crowd in the way).
+  // Nobody to attack this turn, even after a normal move and even at long range (with disadvantage): those plans are
+  // made before this point and win. So its action is free: Dash (move its speed again) to get there sooner. Not when
+  // a normal move already gets it into range, and not if Dashing gets it no further (walls, a crowd in the way).
   let dash = false;
   if ( canDash && snap.self.dashExtra && !approach.arrives ) {
-    const reach = (ctx.canShoot && !ctx.attacks.some(a => a.type === "melee")) ? ctx.longestRange : ctx.closeReach;
     const far = findApproaches(snap, reach, snap.self.speed + snap.self.dashExtra).get(enemy.id);
     if ( far && (far.moveCost > approach.moveCost) ) { approach = far; dash = true; }
   }
