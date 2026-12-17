@@ -534,7 +534,7 @@
       "Flee": "Pull back out of reach (it is badly hurt or its side is losing)",
       "Surrender": "Give up and surrender",
       "Towards": "Head towards {name}",
-      "PullBack": "Pull back out of reach (Dash or Disengage away from the enemies)",
+      "PullBack": "Pull back {distance} {units} away from the enemies (no attack this turn)",
       "AccessId": "Cloudflare Access client ID",
       "AccessSecret": "Cloudflare Access client secret",
       "AccessNone": "None saved (leave empty if the server isn't behind Cloudflare Access)",

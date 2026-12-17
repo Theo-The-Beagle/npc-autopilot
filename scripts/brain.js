@@ -109,24 +109,31 @@ function clip(text, max) {
  */
 function listChoices(tokenDoc, combat, plan) {
   const choices = [];
+  let fleeChoice = null;
   let ranked = plan;
   if ( ["flee", "surrender"].includes(plan.kind) ) {
     choices.push({ id: "flee", text: t(plan.kind === "surrender" ? "NPCAUTOPILOT.AI.Surrender" : "NPCAUTOPILOT.AI.Flee"),
       build: () => plan, matches: p => p === plan });
     ranked = buildPlan(tokenDoc, combat, { skipFlee: true }); // What it would do if it stood and fought.
   }
-  // Pulling back, even when the morale rules wouldn't: a cowardly personality may want it. (Not offered to mindless
-  // creatures or ones set to "Fights to the death": buildPlan returns no flee plan for them.)
-  if ( !choices.length ) {
-    const flee = buildPlan(tokenDoc, combat, { choice: "flee", forceFlee: true });
-    if ( ["flee", "surrender"].includes(flee.kind) ) {
-      choices.push({ id: "flee", text: t("NPCAUTOPILOT.AI.PullBack"), build: () => flee, matches: p => p === flee });
-    }
-  }
   for ( const r of ranked.ranking ?? [] ) {
     choices.push({ id: r.choice, text: r.name, score: r.score,
       build: () => buildPlan(tokenDoc, combat, { choice: r.choice, skipFlee: true }),
       matches: p => p.choice === r.choice });
+  }
+  // Pulling back, even when the morale rules wouldn't: a cowardly personality may want it. Listed last (it's never
+  // what the rules would pick), and only when it makes sense: some enemy could get to it and attack next turn, and the
+  // retreat takes it a real distance (at least half its speed). Otherwise a model offered it picks it for no reason and
+  // wastes its turn, Dashing 5 ft. (Not offered to mindless creatures or ones set to "Fights to the death": buildPlan
+  // returns no flee plan for them.)
+  if ( !choices.some(c => c.id === "flee") && underThreat(tokenDoc, combat) ) {
+    const flee = buildPlan(tokenDoc, combat, { choice: "flee", forceFlee: true });
+    const speed = takeSnapshot(tokenDoc, combat)?.self.speed ?? 0;
+    if ( (flee.kind === "flee") && (flee.moveCost >= speed / 2) && (flee.moveCost > 0) ) {
+      const units = canvas.scene?.grid.units || "ft";
+      fleeChoice = { id: "flee", text: t("NPCAUTOPILOT.AI.PullBack", { distance: flee.moveCost, units }),
+        build: () => flee, matches: p => p === flee };
+    }
   }
   if ( !(ranked.ranking?.length) && (ranked.kind === "move" || ranked.kind === "none") ) {
     for ( const o of (ranked.options ?? []).slice(0, 6) ) {
@@ -135,7 +142,19 @@ function listChoices(tokenDoc, combat, plan) {
         matches: p => p.targetId === o.id });
     }
   }
+  if ( fleeChoice ) choices.push(fleeChoice);
   return choices;
+}
+
+/**
+ * Could an enemy get to this creature and attack it in melee on its next turn (its speed plus its reach)? The same
+ * test the morale rules use before they let anything flee.
+ */
+function underThreat(tokenDoc, combat) {
+  const snap = takeSnapshot(tokenDoc, combat);
+  if ( !snap ) return false;
+  const here = { x: tokenDoc.x, y: tokenDoc.y };
+  return snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.speed + e.reach));
 }
 
 /* -------------------------------------------- */
@@ -183,8 +202,11 @@ function buildMessages(tokenDoc, combat, choices) {
     "You choose one turn for a creature in a Dungeons & Dragons 5e fight, playing it in character.",
     "Pick exactly one of the numbered options. Stay true to the creature's nature and personality: a cowardly",
     "creature may run, a proud one may go for the strongest foe, a cunning one for the weakest or a spellcaster.",
+    "Only pull back if it is in real danger or its nature is to run: pulling back means no attack this turn.",
+    "The line it says must fit the option you chose (an attack line for an attack, never talk of healing when",
+    "it attacks).",
     "Reply with JSON only, no other text:",
-    '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says, in character>"}'
+    '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says as it does the chosen option, in character>"}'
   ].join(" ");
   return [{ role: "system", content: system }, { role: "user", content: lines.join("\n") }];
 }
