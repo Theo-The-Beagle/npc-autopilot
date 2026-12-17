@@ -122,8 +122,8 @@ goblin boss: bullies the weak, runs when it goes badly"). On its turn the autopi
 has, the same list behind Next option: each target and way of attacking, area spells, heals, pulling back, or which
 enemy to head for. Then it asks a language model to pick one, in character. The model sees what the creature
 knows: its own health, the enemies it can see (how hurt they look, how far, casting or concentrating) and its allies.
-It never sees exact enemy HP or AC. Pulling back is always on its list for creatures that can flee (not mindless, not
-"Fights to the death"), so a cowardly personality can run before the morale rules would make it.
+It never sees exact enemy HP or AC. Pulling back is on its list (last) for creatures that can flee (not mindless, not
+"Fights to the death") when an enemy could reach it next turn and the retreat gets it a real distance, so a cowardly personality can run before the morale rules would make it.
 
 The model can only pick from the list, so whatever it picks is a legal turn, built by the planner as usual. The card
 shows **Chosen by the AI**, with its reason and any line the creature says. With **Creatures speak their AI lines** on,
