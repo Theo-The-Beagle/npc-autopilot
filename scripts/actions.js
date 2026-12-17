@@ -60,6 +60,8 @@ export function listAttacks(actor, { activation="action" }={}) {
   const usedAs = activationTest(activation);
   for ( const item of actor.items ) {
     if ( item.type === "spell" ) continue; // Spells (Fire Bolt...) come from listSpells, which checks slots and uses.
+    // A weapon it has none of (all thrown, dropped, or used up) can't be used at all: not thrown, not swung.
+    if ( (item.type === "weapon") && (Number(item.system.quantity ?? 1) <= 0) ) continue;
     for ( const activity of item.system.activities ?? [] ) {
       if ( activity.type !== "attack" ) continue;
       if ( !usedAs(activity) ) continue;
@@ -67,14 +69,12 @@ export function listAttacks(actor, { activation="action" }={}) {
       const type = activity.attack?.type?.value === "ranged" ? "ranged" : "melee";
       const r = item.system.range ?? {};
       const modes = (item.system.attackModes ?? []).map(m => m.value);
-      // A thrown weapon you've run out of (quantity 0) can still be swung, but not thrown again.
-      const thrown = (type === "melee") && modes.includes("thrown") && (Number(item.system.quantity ?? 1) > 0)
-        && (Number(r.value) > 0);
+      const thrown = (type === "melee") && modes.includes("thrown") && (Number(r.value) > 0);
       const reach = Number(r.reach) || Number(activity.range?.reach) || 5;
       // 2024 stat blocks: "Melee or Ranged Attack Roll ... reach 5 ft. or range 120 ft." (the Mage's Arcane Burst) is a
       // melee attack with a range too, used at range without being thrown.
       const rangeValue = Number(r.value) || Number(activity.range?.value) || 0;
-      // (Not a thrown weapon it has run out of: its range is the throw, so with none left it's melee only.)
+      // (Not a thrown weapon: there the range is the throw.)
       const dual = (type === "melee") && !modes.includes("thrown") && (rangeValue > reach);
       const range = (type === "ranged") || thrown || dual ? rangeValue || null : null;
       attacks.push({
