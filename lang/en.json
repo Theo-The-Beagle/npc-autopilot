@@ -310,7 +310,8 @@
       "HealAlly": "{target} is hurt ({hp}/{max} HP)",
       "HealDowned": "{target} is down and healing gets them back up",
       "FleeMorale": "{down} of the {total} on its side are down and it's hurt ({hp}/{max} HP)",
-      "Cornered": "it can't get away"
+      "Cornered": "it can't get away",
+      "FleeChoice": "it chose to pull back"
     },
     "Note": {
       "MultiattackUnread": "Couldn't read its Multiattack, so it makes its best single attack. Play it yourself if that's wrong.",
@@ -530,7 +531,8 @@
       "Chose": "Chosen by the AI ({model}):",
       "Flee": "Pull back out of reach (it is badly hurt or its side is losing)",
       "Surrender": "Give up and surrender",
-      "Towards": "Head towards {name}"
+      "Towards": "Head towards {name}",
+      "PullBack": "Pull back out of reach (Dash or Disengage away from the enemies)"
     },
     "Brain": {
       "rules": "Rules",

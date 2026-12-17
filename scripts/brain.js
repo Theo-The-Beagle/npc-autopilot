@@ -115,6 +115,14 @@ function listChoices(tokenDoc, combat, plan) {
       build: () => plan, matches: p => p === plan });
     ranked = buildPlan(tokenDoc, combat, { skipFlee: true }); // What it would do if it stood and fought.
   }
+  // Pulling back, even when the morale rules wouldn't: a cowardly personality may want it. (Not offered to mindless
+  // creatures or ones set to "Fights to the death": buildPlan returns no flee plan for them.)
+  if ( !choices.length ) {
+    const flee = buildPlan(tokenDoc, combat, { choice: "flee", forceFlee: true });
+    if ( ["flee", "surrender"].includes(flee.kind) ) {
+      choices.push({ id: "flee", text: t("NPCAUTOPILOT.AI.PullBack"), build: () => flee, matches: p => p === flee });
+    }
+  }
   for ( const r of ranked.ranking ?? [] ) {
     choices.push({ id: r.choice, text: r.name, score: r.score,
       build: () => buildPlan(tokenDoc, combat, { choice: r.choice, skipFlee: true }),
@@ -176,7 +184,7 @@ function buildMessages(tokenDoc, combat, choices) {
     "Pick exactly one of the numbered options. Stay true to the creature's nature and personality: a cowardly",
     "creature may run, a proud one may go for the strongest foe, a cunning one for the weakest or a spellcaster.",
     "Reply with JSON only, no other text:",
-    '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says, or empty>"}'
+    '{"choice": <option number>, "why": "<reason in under 15 words>", "say": "<a short line it shouts or says, in character>"}'
   ].join(" ");
   return [{ role: "system", content: system }, { role: "user", content: lines.join("\n") }];
 }

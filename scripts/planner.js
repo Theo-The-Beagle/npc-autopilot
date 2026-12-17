@@ -93,7 +93,7 @@ export function intBand(int) {
  * @returns {object}                    The plan (see makePlan for its fields).
  */
 export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, stayPut=false, choice=null, skipFlee=false,
-  attacksOnly=false, usedMovement=0, legendary=null }={}) {
+  attacksOnly=false, usedMovement=0, legendary=null, forceFlee=false }={}) {
   const plan = {
     tokenId: tokenDoc.id,
     sceneId: tokenDoc.parent.id,
@@ -174,7 +174,10 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
   // ---- Morale: badly hurt, or its side is losing? Pull back, or give up if it's cornered --------------------------
   // "Next option" on that card (skipFlee) shows what it would do if it stood and fought.
   if ( !legendary && !skipFlee && !targetId && !stayPut && ((choice === "flee") || (!choice && (rank === 0))) ) {
-    const why = fleeReason(snap, ctx);
+    // forceFlee (the AI brain, brain.js): pulling back is offered as an option whenever the creature could flee at
+    // all (not mindless, not "Fights to the death"), even if the morale rules wouldn't choose it themselves.
+    const chosen = forceFlee && (choice === "flee") && !snap.self.mindless && !snap.self.fearless;
+    const why = fleeReason(snap, ctx) ?? (chosen ? { key: "NPCAUTOPILOT.Why.FleeChoice", data: {} } : null);
     const flee = why ? planFlee(snap, ctx, why) : null;
     if ( flee ) return done({ ...plan, choice: "flee", hasNext: true }, flee);
   }

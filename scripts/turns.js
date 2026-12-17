@@ -411,7 +411,8 @@ export async function onCardAction(message, action, targetId) {
         // Plan again from the board as it is now, picking the same choice the card shows if it's still possible.
         // A plan the AI chose keeps its reason and line, and its target if it was "head for that one".
         const fresh = buildPlan(tokenDoc, combat, { targetId: (plan.gmChoice || plan.aiTarget) ? plan.targetId : undefined,
-          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank, skipFlee: !!plan.ai && (plan.choice !== "flee") });
+          gmChoice: plan.gmChoice, choice: plan.choice, rank: plan.rank, skipFlee: !!plan.ai && (plan.choice !== "flee"),
+          forceFlee: !!plan.ai && (plan.choice === "flee") });
         if ( plan.ai && (fresh.choice === plan.choice) ) Object.assign(fresh, { ai: plan.ai, aiTarget: plan.aiTarget });
         await runAndLog(state, fresh, card.mode, message.id);
         break;
