@@ -84,7 +84,8 @@ export function whoCanReact(state, info) {
  *  - a range in feet (Counterspell 60 ft, Protection 5 ft, Touch counts as 5 ft) must reach the creature that was hit
  *    (for a hit) or the caster (before a spell);
  *  - it must answer this kind of moment: a reaction to a spell being cast (Counterspell) only before a spell, every
- *    other reaction only on a hit (see answersSpell).
+ *    other reaction only on a hit (see answersSpell);
+ *  - Sentinel is its own case (sentinelAttacks).
  * @param {TurnState} state
  * @param {object} info
  * @param {Combatant} combatant   The character who might react.
@@ -98,6 +99,7 @@ function usableReactions(state, info, combatant) {
   const anchor = info.kind === "hit" ? hitTarget : state.tokenDoc;
   const found = [];
   for ( const item of actor.items ) {
+    if ( isSentinel(item) ) continue; // Handled below: its reach is from the attacker, and its reaction is an attack.
     const activities = [...(item.system.activities ?? [])].filter(a => (a.activation?.type === "reaction")
       && (answersSpell(a, item) === (info.kind === "spell")));
     if ( !activities.length || !hasUse(item) ) continue;
@@ -113,7 +115,38 @@ function usableReactions(state, info, combatant) {
     });
     if ( activity ) found.push({ itemId: item.id, activityId: activity.id, name: item.name });
   }
+  found.push(...sentinelAttacks(state, info, actor, me, hitTarget));
   return found;
+}
+
+/** The Sentinel feat (2014 or 2024), by its identifier or name. Not the "Sentinel Shield". */
+function isSentinel(item) {
+  return (item.type === "feat") && ((item.system.identifier === "sentinel") || /^sentinel\b/i.test(item.name));
+}
+
+/**
+ * Sentinel: when a creature within 5 ft of the character attacks (2014) or hits (2024) someone else, the character
+ * can use its reaction to make a melee weapon attack (an Opportunity Attack, 2024) against that creature. So on a hit
+ * against anyone but this character, with the attacker within 5 ft, offer an attack with each equipped melee weapon.
+ * Using one rolls the attack from the sheet; off its own turn it spends the character's reaction (economy.js).
+ * @returns {{itemId, activityId, name}[]}
+ */
+function sentinelAttacks(state, info, actor, me, hitTarget) {
+  if ( (info.kind !== "hit") || !me || !hitTarget || (hitTarget.id === me.id) ) return [];
+  const feat = actor.items.find(isSentinel);
+  if ( !feat ) return [];
+  const scene = state.tokenDoc.parent;
+  const near = distanceBetween({ grid: scene.grid, self: { tokenDoc: me } }, { x: me.x, y: me.y },
+    { tokenDoc: state.tokenDoc }) <= 5;
+  if ( !near ) return [];
+  const out = [];
+  for ( const item of actor.items ) {
+    if ( (item.type !== "weapon") || (item.system.equipped === false) ) continue;
+    const attack = [...(item.system.activities ?? [])].find(a => (a.type === "attack") && (a.attack?.type?.value !== "ranged"));
+    if ( attack ) out.push({ itemId: item.id, activityId: attack.id,
+      name: t("NPCAUTOPILOT.Pause.Sentinel", { feat: feat.name, weapon: item.name }) });
+  }
+  return out;
 }
 
 /**
