@@ -487,6 +487,7 @@ async function makeAttack(state, attack, targetDoc, delay) {
   let reactionMultiplier = 1;
   if ( !attack.save ) {
     const choice = await pauseForReactions(state, { kind: "hit", name: attack.name, targetName: targetDoc.name,
+      targetId: targetDoc.id,
       total: entry.total ?? null, ac, critical: entry.critical });
     if ( choice === "gone" ) return { ...entry, hit: false, stopped: state.stopReason ?? "turn" };
     if ( choice === "blocked" ) return { ...entry, hit: false, blocked: true };

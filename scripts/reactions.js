@@ -6,8 +6,9 @@
  *   - An attack has hit (after the attack roll, before the damage roll): Shield, a parry, Uncanny Dodge.
  *   - With "all", also just before a spell is cast (before its slot is spent): Counterspell.
  *   Only for creatures the GM runs (not a player character on the autopilot), and only if some player character in
- *   the combat could react: not down, its reaction not used yet (when "Track actions" is on), and with at least one
- *   reaction on its sheet. Without that last check every hit would stop the table for nothing.
+ *   the combat could react: not down, its reaction not used yet (when "Track actions" is on), and with a reaction on
+ *   its sheet it could use on this very hit or spell (prepared, a slot or use left, in range; Shield only for the
+ *   character who was hit). Without that every hit would stop the table for nothing.
  *
  * THE CARD (GM only)
  *   Shows what happened ("Bite hits Randal: 24 vs AC 18") and each character's reactions, with buttons:
@@ -19,6 +20,7 @@
  */
 import { MODULE_ID, CANNOT_ACT, t, wait } from "./constants.js";
 import { trackingOn, readEconomy } from "./economy.js";
+import { distanceBetween } from "./planner.js";
 
 const CARD_FLAG = "reactionPause";
 
@@ -42,11 +44,13 @@ function isPC(actor) {
 }
 
 /**
- * The player characters in this combat that could react now, with the reactions on their sheets.
+ * The player characters in this combat that could react now, each with the reactions it could really use on this
+ * hit or spell (see usableReactions).
  * @param {TurnState} state
+ * @param {object} info   As pauseForReactions: kind, and targetId for a hit.
  * @returns {{name: string, options: string[]}[]}
  */
-export function whoCanReact(state) {
+export function whoCanReact(state, info) {
   const combat = state.combat;
   if ( !combat ) return [];
   const out = [];
@@ -56,12 +60,74 @@ export function whoCanReact(state) {
     if ( (Number(actor.system.attributes?.hp?.value) || 0) <= 0 ) continue;
     if ( CANNOT_ACT.some(s => actor.statuses.has(s)) ) continue;
     if ( trackingOn() && (readEconomy(combatant).reaction.left <= 0) ) continue;
-    const options = actor.items
-      .filter(i => [...(i.system.activities ?? [])].some(a => a.activation?.type === "reaction"))
-      .map(i => i.name);
+    const options = usableReactions(state, info, combatant);
     if ( options.length ) out.push({ name: combatant.token?.name ?? actor.name, options });
   }
   return out;
+}
+
+/**
+ * The reactions on a character's sheet it could use right now:
+ *  - a spell must be prepared (for classes that prepare spells) and, above cantrip level, have a slot of its level
+ *    or higher left (or a Pact Magic slot high enough);
+ *  - anything with limited uses must have one left;
+ *  - "Self" range (Shield, Uncanny Dodge, Parry) only helps the character who was hit, so it never shows before a
+ *    spell, or for someone else's hit;
+ *  - a range in feet (Counterspell 60 ft, Protection 5 ft, Touch counts as 5 ft) must reach the creature that was hit
+ *    (for a hit) or the caster (before a spell).
+ * @param {TurnState} state
+ * @param {object} info
+ * @param {Combatant} combatant   The character who might react.
+ * @returns {string[]}            Item names.
+ */
+function usableReactions(state, info, combatant) {
+  const actor = combatant.actor;
+  const me = combatant.token;
+  const scene = state.tokenDoc.parent;
+  const hitTarget = info.kind === "hit" ? scene.tokens.get(info.targetId) : null;
+  const anchor = info.kind === "hit" ? hitTarget : state.tokenDoc;
+  const names = [];
+  for ( const item of actor.items ) {
+    const activities = [...(item.system.activities ?? [])].filter(a => a.activation?.type === "reaction");
+    if ( !activities.length || !hasUse(item) ) continue;
+    if ( (item.type === "spell") && !spellReady(item, actor) ) continue;
+    const reaches = activities.some(activity => {
+      const range = activity.range ?? item.system.range ?? {};
+      const self = (range.units === "self") || (activity.target?.affects?.type === "self");
+      if ( self ) return (info.kind === "hit") && !!hitTarget && (hitTarget.id === me?.id);
+      const feet = range.units === "touch" ? 5 : (range.units === "ft" ? Number(range.value) : NaN);
+      if ( !Number.isFinite(feet) || !me || !anchor ) return true; // Unlimited, special, or no token: can't tell.
+      if ( anchor.id === me.id ) return true;
+      return distanceBetween({ grid: scene.grid, self: { tokenDoc: me } }, { x: me.x, y: me.y }, { tokenDoc: anchor }) <= feet;
+    });
+    if ( reaches ) names.push(item.name);
+  }
+  return names;
+}
+
+/** Limited uses (a feature, an item): at least one left. No limit: always. */
+function hasUse(item) {
+  const uses = item.system.uses;
+  if ( !uses?.max ) return true;
+  return (Number(uses.value) || 0) > 0;
+}
+
+/**
+ * Can this spell be cast now? Prepared (if its class prepares spells), and a slot left for a levelled spell.
+ * dnd5e 6.1.1: system.method ("spell", "pact", "innate"...), system.prepared (0 not prepared, 1 prepared, 2 always),
+ * system.canPrepare, actor.system.spells.spell1..9 and .pact ({value, level}).
+ */
+function spellReady(item, actor) {
+  const sys = item.system;
+  if ( sys.canPrepare && !sys.prepared ) return false;
+  const level = Number(sys.level) || 0;
+  if ( !level ) return true;
+  if ( !CONFIG.DND5E.spellcasting?.[sys.method]?.slots ) return true; // Innate, at will, by item uses (checked above).
+  const spells = actor.system.spells ?? {};
+  const pact = spells.pact;
+  if ( pact && (Number(pact.value) > 0) && (Number(pact.level) >= level) ) return true;
+  for ( let n = level; n <= 9; n++ ) if ( Number(spells[`spell${n}`]?.value) > 0 ) return true;
+  return false;
 }
 
 /**
@@ -79,7 +145,7 @@ export function whoCanReact(state) {
  */
 export async function pauseForReactions(state, info) {
   if ( !covered(state, info.kind) ) return "continue";
-  const who = whoCanReact(state);
+  const who = whoCanReact(state, info);
   if ( !who.length ) return "continue";
 
   const message = await ChatMessage.implementation.create({
