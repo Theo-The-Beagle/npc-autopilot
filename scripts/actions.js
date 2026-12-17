@@ -74,7 +74,8 @@ export function listAttacks(actor, { activation="action" }={}) {
       // 2024 stat blocks: "Melee or Ranged Attack Roll ... reach 5 ft. or range 120 ft." (the Mage's Arcane Burst) is a
       // melee attack with a range too, used at range without being thrown.
       const rangeValue = Number(r.value) || Number(activity.range?.value) || 0;
-      const dual = (type === "melee") && !thrown && (rangeValue > reach);
+      // (Not a thrown weapon it has run out of: its range is the throw, so with none left it's melee only.)
+      const dual = (type === "melee") && !modes.includes("thrown") && (rangeValue > reach);
       const range = (type === "ranged") || thrown || dual ? rangeValue || null : null;
       attacks.push({
         key: `${item.id}.${activity.id}`,
@@ -88,7 +89,7 @@ export function listAttacks(actor, { activation="action" }={}) {
         thrown,
         dual,
         toHit: Math.round(averageOf(activity.labels?.toHit)),
-        quantity: Number(item.system.quantity ?? 1) || 1,
+        quantity: Number(item.system.quantity ?? 1),
         needsAdvantage: /\badvantage\b/i.test(activity.name ?? ""),
         avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0)
       });
