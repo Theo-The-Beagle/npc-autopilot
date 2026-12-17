@@ -17,7 +17,7 @@ import {
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
-import { bindPauseButtons, onUsageForPause } from "./reactions.js";
+import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -371,6 +371,7 @@ Hooks.on("dnd5e.postUseActivity", onPostUseActivity); // Spend the action, bonus
 // are handled inside onSaveMessage.)
 Hooks.on("createChatMessage", message => onSaveForResistance(message, onSaveMessage(message)));
 Hooks.on("createChatMessage", onUsageForPause); // A reaction the pause card lists was used: mark it on the card.
+Hooks.on("updateCombatant", onPassForPause); // A player pressed "Don't react" in their options window.
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 

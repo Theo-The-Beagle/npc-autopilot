@@ -21,7 +21,7 @@ import { describeAttacks } from "./approval-card.js";
 import { runPlayerTurn } from "./turns.js";
 import { isEligible } from "./token-config.js";
 import { KINDS, trackingOn, readEconomy, spend, adjustExtra, setPerTurn, perTurn } from "./economy.js";
-import { describePause, hitsBack, targetFor } from "./reactions.js";
+import { describePause, hitsBack, targetFor, passReaction } from "./reactions.js";
 
 const { ApplicationV2 } = foundry.applications.api;
 
@@ -631,7 +631,7 @@ export class PlayerOptions extends ApplicationV2 {
     classes: ["npca-options"],
     window: { title: "NPCAUTOPILOT.Options.Title", icon: "fa-solid fa-list-check", resizable: true },
     position: { width: 380, height: "auto", top: 90, left: 110 },
-    actions: { use: PlayerOptions.#onUse, runTurn: PlayerOptions.#onRunTurn, pip: PlayerOptions.#onPip,
+    actions: { use: PlayerOptions.#onUse, pass: PlayerOptions.#onPass, runTurn: PlayerOptions.#onRunTurn, pip: PlayerOptions.#onPip,
       more: PlayerOptions.#onMore, less: PlayerOptions.#onLess }
   };
 
@@ -856,6 +856,14 @@ export class PlayerOptions extends ApplicationV2 {
   }
 
   /**
+   * "Don't react" in the reaction box: tell the GM's screen this character won't react (reactions.js).
+   * @this {PlayerOptions}
+   */
+  static async #onPass() {
+    await passReaction(combatantOf(this.tokenDoc));
+  }
+
+  /**
    * Click on an option.
    * @this {PlayerOptions}
    */
@@ -893,15 +901,18 @@ function pauseHTML(pause, canUse) {
   if ( !pause ) return "";
   const esc = foundry.utils.escapeHTML;
   const { info, entry } = pause;
+  const done = entry.used || entry.passed;
   const options = entry.used
     ? `<div class="npca-who npca-ok">${t("NPCAUTOPILOT.Pause.Used", { name: esc(entry.used) })}</div>`
+    : entry.passed ? `<div class="npca-who npca-dim">${t("NPCAUTOPILOT.Pause.Passed")}</div>`
     : entry.options.map(o => `<button type="button" data-action="use" data-item-id="${o.itemId}"
-        data-activity-id="${o.activityId}" data-target-id="${o.targetId ?? ""}" ${canUse ? "" : "disabled"}>${esc(o.name)}${hitsBack(info, o)}</button>`).join(" ");
+        data-activity-id="${o.activityId}" data-target-id="${o.targetId ?? ""}" ${canUse ? "" : "disabled"}>${esc(o.name)}${hitsBack(info, o)}</button>`).join(" ")
+      + ` <button type="button" class="npca-pass" data-action="pass" ${canUse ? "" : "disabled"}><i class="fa-solid fa-xmark"></i> ${t("NPCAUTOPILOT.Pause.Pass")}</button>`;
   return `<div class="npca-pause">
     <div class="npca-suggestion-head"><i class="fa-solid fa-hand"></i> ${t("NPCAUTOPILOT.Pause.PlayerTitle")}</div>
     <div>${describePause(info, { forPlayer: true })}</div>
     <div class="npca-pause-options">${options}</div>
-    ${entry.used ? "" : `<div class="npca-dim">${t("NPCAUTOPILOT.Pause.PlayerHint")}</div>`}
+    ${done ? "" : `<div class="npca-dim">${t("NPCAUTOPILOT.Pause.PlayerHint")}</div>`}
   </div>`;
 }
 

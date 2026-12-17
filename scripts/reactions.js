@@ -288,6 +288,7 @@ function renderCard(info, who, status) {
   const list = who.map((w, i) => {
     const options = w.used
       ? `<span class="npca-ok">${t("NPCAUTOPILOT.Pause.Used", { name: esc(w.used) })}</span>`
+      : w.passed ? `<span class="npca-dim">${t("NPCAUTOPILOT.Pause.Passed")}</span>`
       : w.options.map((o, j) => pending
         ? `<button type="button" class="npca-react" data-npca-react="${i}.${j}"
             data-tooltip="${t("NPCAUTOPILOT.Pause.UseHint", { name: esc(w.name) })}">${esc(o.name)}${hitsBack(info, o)}</button>`
@@ -406,6 +407,40 @@ export async function onUsageForPause(message) {
     });
     await game.combats.get(data.combatId)?.setFlag(MODULE_ID, CARD_FLAG, { who: data.who });
   }
+}
+
+/**
+ * Hook: updateCombatant(combatant, changes), on the active GM's screen. A player pressed "Don't react" in their
+ * options window, which puts the card's id on their own combatant (players may change their own combatant, not the
+ * combat or the GM's card). Mark them as passing on the card; once everyone listed has passed, nobody is going to
+ * react, so carry on as if the GM pressed Continue. If someone used a reaction, the GM still decides the outcome.
+ * @param {Combatant} combatant
+ * @param {object} changes
+ */
+export async function onPassForPause(combatant, changes) {
+  if ( !game.user.isActiveGM ) return;
+  const cardId = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.reactionPass`);
+  if ( !cardId || !waiting.has(cardId) ) return;
+  const card = game.messages.get(cardId);
+  const data = card?.getFlag(MODULE_ID, CARD_FLAG);
+  const entry = data?.who.find(w => w.tokenId === combatant.tokenId);
+  if ( !entry || entry.used || entry.passed ) return;
+  entry.passed = true;
+  if ( data.who.every(w => w.passed) ) return onPauseButton(card, "continue");
+  await card.update({
+    content: renderCard(data.info, data.who, "pending"),
+    [`flags.${MODULE_ID}.${CARD_FLAG}.who`]: data.who
+  });
+  await game.combats.get(data.combatId)?.setFlag(MODULE_ID, CARD_FLAG, { who: data.who });
+}
+
+/**
+ * "Don't react", from a player's options window: put the waiting card's id on their combatant (see onPassForPause).
+ * @param {Combatant} combatant
+ */
+export async function passReaction(combatant) {
+  const cardId = combatant?.combat?.getFlag(MODULE_ID, CARD_FLAG)?.cardId;
+  if ( cardId && combatant.isOwner ) await combatant.setFlag(MODULE_ID, "reactionPass", cardId);
 }
 
 /**
