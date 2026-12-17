@@ -205,25 +205,46 @@ export async function ask(messages) {
   const seconds = Number(game.settings.get(MODULE_ID, "aiTimeout")) || 10;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), seconds * 1000);
+  // max_tokens leaves room for "thinking" models (DeepSeek R1, Qwen 3), which reason out loud before answering.
+  // response_format asks for strict JSON (Ollama, OpenAI, OpenRouter and LiteLLM support it); a server that
+  // refuses it (HTTP 400) is asked again without it.
+  const send = strict => fetch(endpoint(), {
+    method: "POST",
+    signal: controller.signal,
+    headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
+    body: JSON.stringify({ model: game.settings.get(MODULE_ID, "aiModel"), messages, temperature: 0.7, max_tokens: 1500,
+      ...(strict ? { response_format: { type: "json_object" } } : {}) })
+  });
   try {
-    const response = await fetch(endpoint(), {
-      method: "POST",
-      signal: controller.signal,
-      headers: { "Content-Type": "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
-      // max_tokens leaves room for "thinking" models (DeepSeek R1, Qwen 3), which reason out loud before answering.
-      body: JSON.stringify({ model: game.settings.get(MODULE_ID, "aiModel"), messages, temperature: 0.7,
-        max_tokens: 1500 })
-    });
+    let response = await send(true);
+    if ( response.status === 400 ) response = await send(false);
     if ( !response.ok ) throw new Error(`HTTP ${response.status}: ${(await response.text()).slice(0, 200)}`);
     const data = await response.json();
-    // A thinking model's reasoning comes first, in <think>...</think>: drop it (it can contain braces of its own).
-    const text = String(data?.choices?.[0]?.message?.content ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "");
-    // Models sometimes wrap the JSON in ```json fences or add a sentence: take the {...} in the reply.
-    const match = text.match(/\{[\s\S]*\}/);
-    if ( !match ) throw new Error(`no JSON in the reply: ${text.slice(0, 200)}`);
-    return JSON.parse(match[0]);
+    return readAnswer(data?.choices?.[0]?.message?.content);
   } finally {
     clearTimeout(timer);
+  }
+}
+
+/**
+ * The {choice, why, say} in a model's reply. A thinking model's reasoning comes first, in <think>...</think>: dropped
+ * (it can contain braces of its own). Models sometimes wrap the JSON in ```json fences or add a sentence, so the
+ * {...} is taken from the reply; and small models sometimes break the JSON (a quote mark inside the line it says),
+ * so if it won't parse, the three fields are read out of it one by one.
+ * @param {string} content
+ * @returns {{choice: *, why: string, say: string}}
+ */
+export function readAnswer(content) {
+  const text = String(content ?? "").replace(/<think>[\s\S]*?<\/think>/gi, "");
+  const match = text.match(/\{[\s\S]*\}/);
+  if ( !match ) throw new Error(`no JSON in the reply: ${text.slice(0, 200)}`);
+  try {
+    return JSON.parse(match[0]);
+  } catch(err) {
+    const choice = match[0].match(/"choice"\s*:\s*"?(\d+)/)?.[1];
+    if ( !choice ) throw new Error(`unreadable reply: ${match[0].slice(0, 200)}`);
+    const field = name => match[0].match(new RegExp(`"${name}"\\s*:\\s*"([\\s\\S]*?)"\\s*(?:,\\s*"\\w+"\\s*:|\\}\\s*$)`))?.[1] ?? "";
+    return { choice: Number(choice), why: field("why"), say: field("say") };
   }
 }
 
