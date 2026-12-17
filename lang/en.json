@@ -32,7 +32,19 @@
       "Brain": "Brain",
       "Personality": "Personality (for the AI)",
       "PersonalityPlaceholder": "e.g. Cruel goblin boss: bullies the weak, runs when it goes badly",
-      "BrainHint": "AI: the AI brain picks this creature's turn from the same options, playing it in character (set it up in the module settings). Rules: the autopilot's own choice. Confirm mode is a good idea with the AI."
+      "BrainHint": "AI: the AI brain picks this creature's turn from the same options, playing it in character (set it up in the module settings). Rules: the autopilot's own choice. Confirm mode is a good idea with the AI.",
+      "Patrol": "Out of combat",
+      "PatrolNone": "Stays put",
+      "PatrolRoute": "Follows a route",
+      "PatrolWander": "Wanders nearby",
+      "Route": "Route",
+      "NoRoutes": "No routes on this scene: draw one with the polygon drawing tool first",
+      "Radius": "Wander within (ft)",
+      "OnSpot": "When it sees a player character",
+      "OnSpotAlarm": "Raise the alarm",
+      "OnSpotCombat": "Start combat",
+      "Alerted": "Has spotted someone (stopped)",
+      "PatrolHint": "Draw a route with the polygon drawing tool (give it text to name it). Open routes are walked there and back; closed ones go round. Copies of this token share its route. Needs the Patrols setting on."
     },
     "Toggle": {
       "Title": "NPC Autopilot (Ctrl+Alt+N)",
@@ -165,6 +177,34 @@
       "AISpeak": {
         "Name": "Creatures speak their AI lines",
         "Hint": "When the AI brain gives a creature a line to say, post it in chat as that creature (everyone sees it), with a speech bubble. Off: the line only shows on the GM's card."
+      },
+      "patrols": {
+        "Name": "Patrols",
+        "Hint": "Out of combat, NPCs set to patrol in the robot dialog walk their route or wander, and react when they see a player character. Runs on the active GM's screen, on the scene the GM is viewing, while the scene's robot toggle is on. Never during a combat on that scene or while the game is paused."
+      },
+      "patrolInterval": {
+        "Name": "Patrols: seconds between steps",
+        "Hint": "How often patrols take a step."
+      },
+      "patrolStep": {
+        "Name": "Patrols: feet per step",
+        "Hint": "How far a patrol walks each step."
+      },
+      "patrolWake": {
+        "Name": "Patrols: wake distance (ft)",
+        "Hint": "A patrol only moves while a player character's token is within this distance. The rest stay still and cost nothing, so big maps stay fast."
+      },
+      "patrolSight": {
+        "Name": "Patrols: sight range (ft)",
+        "Hint": "How far a patrol sees, unless its token has its own vision range set. Walls block sight, and invisible or hidden characters aren't seen."
+      },
+      "patrolJoin": {
+        "Name": "Patrols: join distance (ft)",
+        "Hint": "When a patrol set to Start combat spots someone, other patrols and hostile creatures within this distance of it join the combat."
+      },
+      "patrolPause": {
+        "Name": "Patrols: pause when one spots someone",
+        "Hint": "Pause the game when a patrol spots a player character, so you can take over."
       }
     },
     "Reason": {
@@ -544,6 +584,12 @@
     "Brain": {
       "rules": "Rules",
       "ai": "AI"
+    },
+    "Patrol": {
+      "RouteN": "Route {n}",
+      "Spotted": "{name} spotted {names}!",
+      "Alarm": "It stops and raises the alarm.",
+      "Combat": "Combat set up with {foes} against {party}. NPC initiative is rolled; players roll theirs, then begin the combat."
     }
   }
 }

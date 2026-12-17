@@ -19,6 +19,7 @@ import { bindResistButtons, onSaveForResistance } from "./resistance.js";
 import { onPostUseActivity } from "./economy.js";
 import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
 import { AISettings, warmUp } from "./brain.js";
+import { startPatrols, resetPatrols, onPreCreateToken } from "./patrols.js";
 
 /* -------------------------------------------- */
 /*  init: settings and hotkey                    */
@@ -158,6 +159,20 @@ Hooks.once("init", () => {
     type: Boolean,
     default: false
   });
+
+  // Patrols (patrols.js): out of combat, NPCs walk a route or wander, and react when they see a player character.
+  // Off by default. The rest are tuning, with sensible defaults.
+  const patrolSetting = (key, type, def, extra={}) => game.settings.register(MODULE_ID, key, {
+    name: `NPCAUTOPILOT.Settings.${key}.Name`, hint: `NPCAUTOPILOT.Settings.${key}.Hint`,
+    scope: "world", config: true, type, default: def, ...extra
+  });
+  patrolSetting("patrols", Boolean, false);
+  patrolSetting("patrolInterval", Number, 2, { range: { min: 0.5, max: 10, step: 0.5 }, onChange: () => startPatrols() });
+  patrolSetting("patrolStep", Number, 10, { range: { min: 5, max: 30, step: 5 } });
+  patrolSetting("patrolWake", Number, 120, { range: { min: 30, max: 600, step: 10 } });
+  patrolSetting("patrolSight", Number, 60, { range: { min: 10, max: 300, step: 5 } });
+  patrolSetting("patrolJoin", Number, 60, { range: { min: 0, max: 300, step: 5 } });
+  patrolSetting("patrolPause", Boolean, true);
 
   // Morale: a creature that wants to flee but can't get away gives up instead of fighting on. Off by default: some
   // tables never want monsters to surrender.
@@ -402,6 +417,9 @@ Hooks.on("createChatMessage", message => onSaveForResistance(message, onSaveMess
 Hooks.on("createChatMessage", onUsageForPause); // A reaction the pause card lists was used: mark it on the card.
 Hooks.on("updateCombatant", onPassForPause); // A player pressed "Don't react" in their options window.
 Hooks.on("combatStart", warmUp); // An AI-brain creature in the fight: load the model now (brain.js).
+Hooks.once("ready", startPatrols); // The patrol clock (patrols.js). Only the active GM's ticks do anything.
+Hooks.on("canvasReady", resetPatrols); // A new scene: forget where the old scene's patrols were heading.
+Hooks.on("preCreateToken", onPreCreateToken); // A copied patrol starts un-alerted.
 Hooks.on("deleteActiveEffect", removeConcentrationAreas); // Concentration ends: its lasting areas go too.
 Hooks.on("dnd5e.preRollDamageV2", onPreRollDamage);       // No second damage roll from other modules mid-use.
 

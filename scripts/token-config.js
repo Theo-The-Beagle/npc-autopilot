@@ -6,6 +6,7 @@
  */
 import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
 import { BRAIN_FLAGS, BRAINS, getBrain, getPersonality } from "./brain.js";
+import { PATROL_FLAGS, PATROL_KINDS, ON_SPOT, getPatrol, routeDrawings } from "./patrols.js";
 import { listAttacks, listSpells } from "./actions.js";
 
 /* -------------------------------------------- */
@@ -170,6 +171,40 @@ export async function openTokenSettings(tokenDoc) {
     </div>
     <p class="hint">${t("NPCAUTOPILOT.Dialog.BrainHint")}</p>`;
 
+  // Patrols (patrols.js; NPCs only): what it does out of combat, and what happens when it sees a player character.
+  const patrol = getPatrol(tokenDoc);
+  const routes = routeDrawings(tokenDoc.parent);
+  const route = tokenDoc.getFlag(MODULE_ID, PATROL_FLAGS.ROUTE);
+  const onSpot = tokenDoc.getFlag(MODULE_ID, PATROL_FLAGS.ON_SPOT) ?? ON_SPOT.ALARM;
+  const kindLabel = { none: "PatrolNone", route: "PatrolRoute", wander: "PatrolWander" };
+  const patrolBox = isPlayerCharacter(tokenDoc.actor) ? "" : `
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Patrol")}</label>
+      <select name="patrol">${Object.values(PATROL_KINDS).map(k => option(k, patrol, t(`NPCAUTOPILOT.Dialog.${kindLabel[k]}`))).join("")}</select>
+    </div>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Route")}</label>
+      ${routes.length
+        ? `<select name="patrolRoute">${routes.map(r => option(r.id, route ?? routes[0].id, foundry.utils.escapeHTML(r.label))).join("")}</select>`
+        : `<span class="hint">${t("NPCAUTOPILOT.Dialog.NoRoutes")}</span>`}
+    </div>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Radius")}</label>
+      <input type="number" name="patrolRadius" min="5" step="5" value="${Number(tokenDoc.getFlag(MODULE_ID, PATROL_FLAGS.RADIUS)) || 30}">
+    </div>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.OnSpot")}</label>
+      <select name="patrolOnSpot">
+        ${option(ON_SPOT.ALARM, onSpot, t("NPCAUTOPILOT.Dialog.OnSpotAlarm"))}
+        ${option(ON_SPOT.COMBAT, onSpot, t("NPCAUTOPILOT.Dialog.OnSpotCombat"))}
+      </select>
+    </div>
+    <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.Alerted")}</label>
+      ${check("patrolAlerted", PATROL_FLAGS.ALERTED)}
+    </div>
+    <p class="hint">${t("NPCAUTOPILOT.Dialog.PatrolHint")}</p>`;
+
   const content = `
     <div class="form-group">
       <label>${t("NPCAUTOPILOT.Dialog.Mode")}</label>
@@ -184,6 +219,7 @@ export async function openTokenSettings(tokenDoc) {
     <p class="hint">${t("NPCAUTOPILOT.Dialog.TacticsHint")}</p>
     ${morale}
     ${brainBox}
+    ${patrolBox}
     ${appliesTo}`;
 
   // DialogV2.input resolves to the form's values, or null if the dialog was closed.
@@ -208,6 +244,13 @@ export async function openTokenSettings(tokenDoc) {
     if ( brainBox && !isPlayerCharacter(doc.actor) ) {
       update[`flags.${MODULE_ID}.${BRAIN_FLAGS.BRAIN}`] = data.brain;
       update[`flags.${MODULE_ID}.${BRAIN_FLAGS.PERSONALITY}`] = String(data.personality ?? "").trim();
+    }
+    if ( patrolBox && !isPlayerCharacter(doc.actor) ) {
+      update[`flags.${MODULE_ID}.${PATROL_FLAGS.PATROL}`] = data.patrol;
+      if ( data.patrolRoute ) update[`flags.${MODULE_ID}.${PATROL_FLAGS.ROUTE}`] = data.patrolRoute;
+      update[`flags.${MODULE_ID}.${PATROL_FLAGS.RADIUS}`] = Math.max(5, Number(data.patrolRadius) || 30);
+      update[`flags.${MODULE_ID}.${PATROL_FLAGS.ON_SPOT}`] = data.patrolOnSpot;
+      update[`flags.${MODULE_ID}.${PATROL_FLAGS.ALERTED}`] = !!data.patrolAlerted;
     }
     return update;
   });
