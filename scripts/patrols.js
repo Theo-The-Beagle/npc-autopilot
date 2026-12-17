@@ -368,8 +368,8 @@ async function raise(scene, doc, seen) {
 
 /**
  * Set up (not start) a combat on this scene: the spotter; every other awake patrol and hostile creature within the
- * "join distance" of it (they hear the fight); every party member within the wake distance. NPC initiative is rolled
- * with Combat#rollNPC (only NPCs, so players roll their own). A combat already being set up here is added to.
+ * "join distance" of it (they hear the fight); every party member within the wake distance. Initiative is rolled for
+ * the patrol's side only, so players roll their own. A combat already being set up here is added to.
  * @returns {Promise<string>}  The chat line saying who's in it.
  */
 async function setUpCombat(scene, doc, seen) {
@@ -393,7 +393,10 @@ async function setUpCombat(scene, doc, seen) {
   if ( !combat ) combat = await Combat.create({ scene: scene.id, active: true });
   else if ( !combat.active ) await combat.activate();
   await TokenDocument.implementation.createCombatants([...foes, ...party], { combat });
-  await combat.rollNPC();
+  // Initiative for the patrol's side only. (Combat#rollNPC would also roll for a player character that no player
+  // owns: those are rolled by whoever plays them, like every player character.)
+  const ids = combat.combatants.filter(c => foes.some(f => f.id === c.tokenId) && (c.initiative === null)).map(c => c.id);
+  if ( ids.length ) await combat.rollInitiative(ids);
   return t("NPCAUTOPILOT.Patrol.Combat", {
     foes: foes.map(o => o.name).join(", "),
     party: party.map(o => o.name).join(", ")

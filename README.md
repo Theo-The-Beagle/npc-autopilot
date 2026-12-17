@@ -165,6 +165,29 @@ The request is sent from the GM's browser, so the server must allow requests fro
 and OpenRouter do; for Ollama, set `OLLAMA_ORIGINS` to your Foundry address. If Foundry is on https, the server must be
 https too, unless it's on the same computer (localhost).
 
+## Patrols
+
+Out of combat, an NPC can walk a route or wander, and react when it sees a player character.
+
+1. Turn on **Patrols** in the module settings, and the robot toggle for the scene.
+2. Draw the route with Foundry's **polygon** drawing tool. Give it text to name it ("Gate patrol"). An open route is
+   walked to the end and back; a closed one (ending where it started) goes round and round.
+3. In the token's robot dialog, under **Out of combat**: *Follows a route* (pick the route) or *Wanders nearby*
+   (within a radius of where it first wakes). Choose what happens **when it sees a player character**:
+   - **Raise the alarm:** it stops, the GM gets a whispered message and a ping on the map.
+   - **Start combat:** a combat is set up with it, the other patrols and hostile creatures within the join distance,
+     and the party members nearby. Initiative is rolled for the patrol's side only; players roll their own, then the
+     GM begins the combat.
+   Either way the game pauses (setting), and the token is marked **Has spotted someone (stopped)** until you clear it
+   in the robot dialog. Copies of a token share its route and its choice.
+
+What a patrol sees: player characters within its sight range (the token's own vision range if set, else the
+"sight range" setting), with no sight-blocking wall between, and not invisible to it. Hidden tokens aren't seen.
+
+Patrols only run on the active GM's screen, on the scene the GM is viewing, never during a combat on that scene and
+never while the game is paused. A patrol only moves while a player character is within the wake distance (default
+120 ft), so maps with hundreds of NPCs stay fast. Patrols never use the AI brain.
+
 ## Settings (Configure Settings → NPC Autopilot)
 
 | Setting | Default | What it does |
@@ -185,6 +208,12 @@ https too, unless it's on the same computer (localhost).
 | Set up the AI brain (menu) | none | Server address, model, timeout and API key (key kept in the GM's browser only) |
 | Legendary actions | Off | On: creatures on Confirm or Auto take one legendary action at the end of other creatures' turns |
 | Surrender when cornered | Off | On: an NPC (Int 6+) that wants to flee but can't get away surrenders instead of fighting on |
+| Patrols | Off | Out of combat, NPCs set to patrol walk their route or wander, and react when they see a player character |
+| Patrols: seconds between steps / feet per step | 2 / 10 | How often and how far patrols walk |
+| Patrols: wake distance (ft) | 120 | A patrol only moves while a player character is this close |
+| Patrols: sight range (ft) | 60 | How far a patrol sees, unless its token has its own vision range |
+| Patrols: join distance (ft) | 60 | Who joins a combat a patrol starts |
+| Patrols: pause when one spots someone | On | Pause the game so you can take over |
 | Attack downed characters | Off | On: NPCs may attack characters at 0 HP; each hit adds a failed death save (two on a crit) and damage of at least their HP maximum kills them |
 
 Critical hits use dnd5e's own rules, so the autopilot crits the same way your players do. To change how crits are
