@@ -93,15 +93,24 @@ this turn, player characters and NPCs alike:
 
 With "Pause for player reactions" set to Attacks (or Attacks and spells), the autopilot stops when a creature the GM
 runs hits a character (after the attack roll, before damage), or is about to cast a spell. The GM gets a card listing
-the characters who can still react and the reactions on their sheets. The player uses their reaction as usual, then the
-GM presses:
+the characters who can react and the reactions they could really use right now:
+
+- a spell must be prepared and have a slot left; a feature must have a use left; the character must be in range;
+- "Self" reactions (Shield, Uncanny Dodge, Parry) only for the character who was hit;
+- reactions to a spell being cast (Counterspell) only before a spell; the rest only on a hit;
+- **Sentinel** (2014 or 2024, as Plutonium imports it): when a creature within 5 ft of the character hits someone else,
+  an attack with each of the character's melee weapons.
+
+Each reaction on the card is a button that uses it for that character (dnd5e's usual dialog; the slot and the
+reaction are spent). The player also sees the choice at the top of their options window, which opens by itself, and
+can pick it there. The card shows who used what. Then the GM presses:
 
 - **Continue**: nothing changed.
 - **Blocked**: the attack misses (Shield, a parry), or the spell is countered: it isn't cast and no slot is spent.
 - **Half damage** (attacks): Uncanny Dodge and the like.
 
-It only pauses when some character could react: not down, with a reaction on their sheet, and (with action tracking
-on) their reaction not yet used. Save spells and breath weapons don't pause on the hit: the save decides.
+It only pauses when some character could react (and, with action tracking on, still has their reaction). Save spells
+and breath weapons don't pause on the hit: the save decides.
 
 ## Settings (Configure Settings → NPC Autopilot)
 

@@ -355,8 +355,9 @@ export async function onUsageForPause(message) {
     const data = card?.getFlag(MODULE_ID, CARD_FLAG);
     const entry = data?.who.find(w => w.actorUuid === actor.uuid);
     if ( !entry || entry.used ) continue;
-    if ( !entry.options.some(o => o.itemId === activity.item.id) ) continue;
-    entry.used = activity.item.name;
+    const option = entry.options.find(o => o.itemId === activity.item.id);
+    if ( !option ) continue;
+    entry.used = option.name; // "Shield", or "Sentinel: attack with Longsword".
     await card.update({
       content: renderCard(data.info, data.who, "pending"),
       [`flags.${MODULE_ID}.${CARD_FLAG}.who`]: data.who
