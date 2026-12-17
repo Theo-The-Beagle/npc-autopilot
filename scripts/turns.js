@@ -81,7 +81,7 @@ export async function onCombatTurnChange(combat, prior, current) {
       // The GM moved the tracker on meanwhile: that newer turn has its own hook call.
       if ( (combat.round !== current.round) || (combat.turn !== current.turn) ) return;
     }
-    await startTurn(combat, combatant);
+    await startTurn(combat, combatant, prior, current);
   } catch ( err ) {
     console.error("NPC Autopilot | Turn failed", err);
     ui.notifications.error(t("NPCAUTOPILOT.Error", { name: combatant.name }));
@@ -92,7 +92,7 @@ export async function onCombatTurnChange(combat, prior, current) {
 /**
  * Decide whether the autopilot plays this combatant, and start it.
  */
-async function startTurn(combat, combatant) {
+async function startTurn(combat, combatant, prior=null, current=null) {
   const tokenDoc = combatant.token;
   if ( !tokenDoc || !isEligible(tokenDoc) ) return;        // Not an NPC, or a player owns it.
   if ( !isSceneOn(tokenDoc.parent) ) return;               // Toggle is off for this scene.
@@ -103,9 +103,10 @@ async function startTurn(combat, combatant) {
 
   // Already had its turn this round? Going back a turn in the tracker (or back a whole round) lands on NPCs that
   // have already acted; replaying them would give them a second turn. So each combatant remembers the round the
-  // autopilot last took it in, and the autopilot leaves it alone until a later round. The GM can still play it.
+  // autopilot last took it in, and while the GM is stepping backwards the autopilot leaves it alone. The GM can
+  // still play it. Moving forward is always a real turn, even after a rewind (back to round 1 to replay the fight).
   const acted = combatant.getFlag(MODULE_ID, FLAGS.ACTED_ROUND);
-  if ( Number.isFinite(acted) && (acted >= combat.round) ) return;
+  if ( Number.isFinite(acted) && (acted >= combat.round) && wentBack(prior, current) ) return;
 
   const state = new TurnState(combat, combatant);
   runner.state = state; // Set before the flag write below, so a repeat of the hook sees this turn as handled.
@@ -118,7 +119,14 @@ async function startTurn(combat, combatant) {
 
   // Start of its turn: roll recharge for a spent breath weapon (and the like) before planning, so the plan knows
   // whether it's back. (Once per turn: the "acted this round" flag above stops a second roll.)
-  await rollRecharges(tokenDoc.actor);
+  // `executing` so "Roll NPC dice digitally" covers this roll too (onPostRollConfiguration in executor.js): with
+  // the world's dice set to manual entry, the recharge die would otherwise wait for the GM to type it in.
+  state.executing = true;
+  try {
+    await rollRecharges(tokenDoc.actor);
+  } finally {
+    state.executing = false;
+  }
   if ( !state.live ) return;
 
   const plan = buildPlan(tokenDoc, combat);
@@ -142,6 +150,12 @@ async function startTurn(combat, combatant) {
  * @param {{round: number, turn: number, combatantId: string}} prior
  * @param {{round: number, turn: number}} current
  */
+/** Did the tracker go backwards (the GM pressed Previous Turn or Previous Round)? */
+function wentBack(prior, current) {
+  if ( !prior?.combatantId || !current ) return false;
+  return (current.round < prior.round) || ((current.round === prior.round) && (current.turn < prior.turn));
+}
+
 function movedOn(prior, current) {
   if ( !prior?.combatantId || !current ) return false;
   return (current.round > prior.round) || ((current.round === prior.round) && (current.turn > prior.turn));
