@@ -137,8 +137,9 @@ export async function tick() {
   if ( !game.settings.get(MODULE_ID, "patrols") ) return;
   const scene = canvas.ready ? canvas.scene : null;
   if ( !scene || !isSceneOn(scene) ) return;
-  // Never during a combat on this scene (one that has started; a combat being set up doesn't count).
-  if ( game.combats.some(c => c.started && (!c.scene || (c.scene.id === scene.id))) ) return;
+  // Never during a combat on this scene (one that has started; a combat being set up doesn't count). Foundry 14 combats
+  // are often not linked to a scene (combat.scene is null), so look at where the combatants stand.
+  if ( game.combats.some(c => c.started && c.combatants.some(x => x.sceneId === scene.id)) ) return;
 
   const patrols = scene.tokens.filter(d => (getPatrol(d) !== PATROL_KINDS.NONE) && !d.getFlag(MODULE_ID, PATROL_FLAGS.ALERTED)
     && !d.inCombat && !isPlayerCharacter(d.actor));
@@ -387,7 +388,8 @@ async function setUpCombat(scene, doc, seen) {
     memory.delete(o.id);
   }
 
-  let combat = game.combats.find(c => !c.started && (c.scene?.id === scene.id));
+  let combat = game.combats.find(c => !c.started && ((c.scene?.id === scene.id)
+    || (!c.scene && c.combatants.some(x => x.sceneId === scene.id))));
   if ( !combat ) combat = await Combat.create({ scene: scene.id, active: true });
   else if ( !combat.active ) await combat.activate();
   await TokenDocument.implementation.createCombatants([...foes, ...party], { combat });
