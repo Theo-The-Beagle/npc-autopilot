@@ -288,7 +288,7 @@ export function canSeeFrom(viewer, from, other, { ignoreLight=false }={}) {
     if ( !ignoreLight && lightRulesOn() && (scene === canvas.scene) ) {
       // Grid distance, as the game measures it (a straight line is a little longer on diagonals).
       const feet = canvas.grid.measurePath([from, destination]).distance;
-      return canSeeInLight(viewer.actor, feet, lightAt(destination), lightAt(from));
+      return canSeeInLight(viewer.actor, feet, lightAt(destination), lightAt(origin));
     }
     return true;
   } catch ( err ) {

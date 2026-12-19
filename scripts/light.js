@@ -139,7 +139,8 @@ export function lightAt(point) {
   for ( const src of effects.darknessSources ?? [] ) {
     if ( src.active && src.shape?.contains(point.x, point.y) ) return LIGHT.MAGIC;
   }
-  const darkness = effects.getDarknessLevel({ x: point.x, y: point.y, elevation: 0 });
+  // At the creature's own elevation, so darkness set for an upper level (a Region with an elevation range) counts.
+  const darkness = effects.getDarknessLevel({ x: point.x, y: point.y, elevation: Number(point.elevation) || 0 });
   let level = darkness < 0.3 ? LIGHT.BRIGHT : (darkness < 0.8 ? LIGHT.DIM : LIGHT.DARK);
   if ( level === LIGHT.BRIGHT ) return level;
   const GlobalLight = foundry.canvas.sources.GlobalLightSource;
