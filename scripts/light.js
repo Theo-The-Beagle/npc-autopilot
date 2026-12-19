@@ -116,6 +116,23 @@ async function openBaseLight(scene) {
   if ( data.clear && zones.length ) await scene.deleteEmbeddedDocuments("Region", zones.map(r => r.id));
 }
 
+/**
+ * A new zone wins where it overlaps older ones. Foundry 14 sorts darkness regions brightest-first wherever they
+ * overlap (IlluminationEffects#invalidateDarknessLevelContainer), so a Darkness zone painted inside a Bright one would
+ * otherwise stay bright. So the new zone's shapes are cut out of every older zone on the same level, as holes.
+ * (Moving or resizing a zone afterwards doesn't move the holes it made; paint it again instead.)
+ */
+async function cutOlderZones(region) {
+  const scene = region.parent;
+  const levels = new Set(region.levels ?? []);
+  const sameLevel = r => !levels.size || !r.levels?.size || [...r.levels].some(id => levels.has(id));
+  const holes = region.shapes.filter(s => !s.hole).map(s => ({ ...s.toObject(), hole: true }));
+  const updates = scene.regions
+    .filter(r => (r.id !== region.id) && r.getFlag(MODULE_ID, "lightZone") && sameLevel(r))
+    .map(r => ({ _id: r.id, shapes: [...r.shapes.map(s => s.toObject()), ...holes] }));
+  if ( updates.length && holes.length ) await scene.updateEmbeddedDocuments("Region", updates);
+}
+
 /* -------------------------------------------- */
 /*  2. Reading light                             */
 /* -------------------------------------------- */
@@ -231,6 +248,7 @@ function durationSeconds(item) {
  */
 export async function onCreateRegion(region) {
   if ( !game.user.isActiveGM ) return;
+  if ( region.getFlag(MODULE_ID, "lightZone") ) return cutOlderZones(region);
   const uuid = region.getFlag("dnd5e", "item");
   if ( !uuid ) return;
   const item = await fromUuid(uuid);
