@@ -96,13 +96,28 @@ async function prepareScene(scene) {
 /** The "Whole map" button: the light everywhere that has no zone, and a way to remove every zone. */
 async function openBaseLight(scene) {
   if ( !scene ) return;
-  const now = Number(scene.environment.darknessLevel) || 0;
+  // The Scene States module (id "scene-states") can give each level of a scene its own darkness. With it active on a
+  // scene with several levels, the GM can set the level being viewed instead of the whole scene.
+  const states = game.modules.get("scene-states");
+  const api = states?.active ? states.api : null;
+  const level = canvas.level ?? null;
+  const perLevel = !!(api?.setLevelDarkness && level && (scene.levels?.size > 1));
+  const own = perLevel ? api.getLevelDarkness(scene, level.id) : null;
+  const now = (own ?? Number(scene.environment.darknessLevel)) || 0;
   const current = now < 0.3 ? "bright" : (now < 0.8 ? "dim" : "dark");
   const option = k => `<option value="${k}" ${k === current ? "selected" : ""}>${t(`NPCAUTOPILOT.Light.Kind.${k}`)}</option>`;
+  const onLevel = r => !r.levels?.size || r.levels.has(level?.id);
   const zones = scene.regions.filter(r => r.getFlag(MODULE_ID, "lightZone"));
+  const where = perLevel ? `
+      <div class="form-group"><label>${t("NPCAUTOPILOT.Light.Where")}</label>
+        <select name="where">
+          <option value="level" selected>${t("NPCAUTOPILOT.Light.WhereLevel", { level: level.name })}</option>
+          <option value="scene">${t("NPCAUTOPILOT.Light.WhereScene")}</option>
+        </select></div>
+      <p class="hint">${t("NPCAUTOPILOT.Light.WhereHint")}</p>` : "";
   const data = await foundry.applications.api.DialogV2.input({
     window: { title: t("NPCAUTOPILOT.Light.BaseTitle"), icon: "fa-solid fa-map" },
-    content: `
+    content: `${where}
       <div class="form-group"><label>${t("NPCAUTOPILOT.Light.Base")}</label>
         <select name="base">${["bright", "dim", "dark"].map(option).join("")}</select></div>
       <p class="hint">${t("NPCAUTOPILOT.Light.BaseHint")}</p>
@@ -112,8 +127,12 @@ async function openBaseLight(scene) {
   });
   if ( !data ) return;
   await prepareScene(scene);
-  await scene.update({ "environment.darknessLevel": ZONE_DARKNESS[data.base] });
-  if ( data.clear && zones.length ) await scene.deleteEmbeddedDocuments("Region", zones.map(r => r.id));
+  const thisLevel = perLevel && (data.where !== "scene");
+  if ( thisLevel ) await api.setLevelDarkness(scene, level.id, ZONE_DARKNESS[data.base]);
+  else await scene.update({ "environment.darknessLevel": ZONE_DARKNESS[data.base] });
+  // Removing zones: on this level only when setting this level, else all of them.
+  const gone = data.clear ? zones.filter(r => !thisLevel || onLevel(r)) : [];
+  if ( gone.length ) await scene.deleteEmbeddedDocuments("Region", gone.map(r => r.id));
 }
 
 /**

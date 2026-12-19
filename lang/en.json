@@ -620,7 +620,11 @@
       "BaseTitle": "Light for the whole map",
       "Base": "Everywhere without a zone",
       "BaseHint": "Zones you paint override this. Bright: daylight or a lit hall. Dim: twilight, moonlight, torch-lit edges. Darkness: only light sources and darkvision show it.",
-      "Clear": "Remove all {count} light zones"
+      "Clear": "Remove all {count} light zones",
+      "Where": "Set the light for",
+      "WhereLevel": "This level only ({level})",
+      "WhereScene": "The whole scene",
+      "WhereHint": "From the Scene States module: each level can have its own light. The whole scene's light is used on levels without their own."
     }
   }
 }
