@@ -196,8 +196,9 @@ never while the game is paused. A patrol only moves while a player character is 
 - **Whole map**: the light everywhere that has no zone (bright, dim or darkness), and a box to remove every zone.
 
 The first time, the scene's global light is switched on and set to light only bright and dim areas, so darkness zones
-are dark unless a light source or darkvision shows them. Zones are ordinary Regions: move, resize or delete them on the
-Regions layer.
+are dark unless a light source or darkvision shows them. Where zones overlap, the one painted last wins (paint a
+dark cellar inside a bright hall, or a lit room inside darkness). Zones are ordinary Regions: move, resize or delete
+them on the Regions layer; a moved zone keeps the gaps it cut in older ones, so repaint it instead.
 
 **Light affects what creatures see** (setting, on by default): patrols and the combat autopilot only see creatures in
 bright or dim light; in darkness only with darkvision (or blindsight, truesight) in range; in magical darkness only with
