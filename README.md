@@ -193,7 +193,8 @@ never while the game is paused. A patrol only moves while a player character is 
 **Painting light (GM):** in the **Lighting** controls there are four new buttons.
 - **Bright**, **Dim** and **Darkness**: press one, then draw the area (it switches to the Region rectangle tool; pick
   another region shape if you like). The area becomes a light zone that everyone sees on the map.
-- **Whole map**: the light everywhere that has no zone (bright, dim or darkness), and a box to remove every zone.
+- **Whole map**: the light everywhere that has no zone (bright, dim or darkness), and a box to remove every zone. With
+  the Scene States module active on a scene with several levels, you can set it for the level you're viewing only.
 
 The first time, the scene's global light is switched on and set to light only bright and dim areas, so darkness zones
 are dark unless a light source or darkvision shows them. Where zones overlap, the one painted last wins (paint a
