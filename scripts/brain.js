@@ -20,7 +20,7 @@
  * setting), so it is never stored in the world where players could read it.
  */
 
-import { MODULE_ID, t } from "./constants.js";
+import { MODULE_ID, t, isRunnerGM } from "./constants.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { takeSnapshot } from "./snapshot.js";
 import { getTactics } from "./token-config.js";
@@ -325,7 +325,7 @@ export async function testConnection() {
  * @param {Combat} combat
  */
 export function warmUp(combat) {
-  if ( !game.user.isActiveGM || !aiReady() ) return;
+  if ( !isRunnerGM() || !aiReady() ) return;
   if ( !combat.combatants.some(c => c.token && (getBrain(c.token) === BRAINS.AI)) ) return;
   testConnection().catch(() => {});
 }

@@ -8,11 +8,12 @@
  *   any turn ends  ->  each legendary creature on Confirm/Auto may take one legendary action (runLegendaries), and
  *   only then does the next turn start.
  *
- * Everything here runs only on the ACTIVE GM's client (game.user.isActiveGM), so with two GMs logged in, or a
+ * Everything here runs only on one GM's client (isRunnerGM(): the "Main GM login" if connected, else the active GM),
+ * so with two GMs logged in, or a
  * GM and a Claude session, the turn is only ever played once.
  */
 import { chooseWithAI, speak } from "./brain.js";
-import { MODULE_ID, MODES, FLAGS, t, wait } from "./constants.js";
+import { MODULE_ID, MODES, FLAGS, t, wait, isRunnerGM } from "./constants.js";
 import { getMode, isEligible } from "./token-config.js";
 import { isDown } from "./snapshot.js";
 import { buildPlan } from "./planner.js";
@@ -45,7 +46,7 @@ export async function setSceneOn(scene, on) {
  * `prior` and `current` are {round, turn, combatantId, tokenId}.
  */
 export async function onCombatTurnChange(combat, prior, current) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
 
   // Whatever the autopilot was doing for the previous turn stops now.
   const old = runner.state;
@@ -278,7 +279,7 @@ async function onLegendaryAction(message, action, targetId, card) {
  * @param {number} usedMovement   Feet it has already walked this turn.
  */
 export async function runPlayerTurn(tokenDoc, usedMovement=0) {
-  if ( !game.user.isActiveGM ) return ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
+  if ( !isRunnerGM() ) return ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
   // The combat where it's this token's turn (not just the one the tracker is showing).
   const combat = game.combats.find(c => c.started && (c.combatant?.tokenId === tokenDoc.id));
   const combatant = combat?.combatant;
@@ -365,7 +366,7 @@ async function runAndLog(state, plan, mode, cardId) {
  * @param {string} [targetId]   For "target": the enemy the GM picked.
  */
 export async function onCardAction(message, action, targetId) {
-  if ( !game.user.isActiveGM ) {
+  if ( !isRunnerGM() ) {
     ui.notifications.warn(t("NPCAUTOPILOT.Card.ActiveGMOnly"));
     return;
   }

@@ -11,7 +11,7 @@
  * - Reach, range and line of sight use the same rules as the NPCs (planner.js distanceBetween, snapshot.js canSee),
  *   so a player and the autopilot always agree on who can be hit from where.
  */
-import { MODULE_ID, t } from "./constants.js";
+import { MODULE_ID, t, isRunnerGM } from "./constants.js";
 import { listAttacks } from "./actions.js";
 import { areEnemies, canSee, isDown } from "./snapshot.js";
 import { distanceBetween } from "./planner.js";
@@ -552,7 +552,7 @@ function describeSuggestion(plan) {
  * refreshed as the character moves (main.js calls this with the window refreshes) and only written when it changes.
  */
 export const shareSuggestion = foundry.utils.debounce(async () => {
-  if ( !game.user.isActiveGM || (game.settings.get(MODULE_ID, "playerPlan") !== "all") ) return;
+  if ( !isRunnerGM() || (game.settings.get(MODULE_ID, "playerPlan") !== "all") ) return;
   // Any started combat on the scene on the GM's screen whose turn is a player character's.
   const combat = game.combats.find(c => c.started && (c.combatant?.token?.parent === canvas.scene)) ?? null;
   const combatant = combat?.combatant;

@@ -184,7 +184,7 @@ Out of combat, an NPC can walk a route or wander, and react when it sees a playe
 What a patrol sees: player characters within its sight range (the token's own vision range if set, else the
 "sight range" setting), with no sight-blocking wall between, and not invisible to it. Hidden tokens aren't seen.
 
-Patrols only run on the active GM's screen, on the scene the GM is viewing, never during a combat on that scene and
+Patrols only run on the GM screen that runs the autopilot (Main GM login, else the active GM), on the scene the GM is viewing, never during a combat on that scene and
 never while the game is paused. A patrol only moves while a player character is within the wake distance (default
 120 ft), so maps with hundreds of NPCs stay fast. Patrols never use the AI brain.
 
@@ -218,6 +218,7 @@ concentration ends, or when its duration has passed in game time.
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Default mode for hostile tokens | Off | Mode for hostile NPCs you haven't set yourself |
+| Main GM login | Any | Which GM login runs the autopilot when more than one GM is connected. The one you pick always runs it while it's connected, so a second GM window left in a background tab (where the browser slows its timers) can't stall NPC turns. Open that login in one window only |
 | Pause between steps (ms) | 700 | Time between move, attack, damage and end of turn |
 | Log Auto turns in chat | On | GM-only card after each Auto turn |
 | Roll NPC dice digitally | On | If you use manual dice entry, the autopilot's own rolls skip it (your dice setting isn't changed) |

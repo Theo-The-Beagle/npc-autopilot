@@ -22,7 +22,7 @@
  *     patrolling). After a reload a route patrol carries on from the route point nearest to it.
  */
 
-import { MODULE_ID, t, CANNOT_ACT } from "./constants.js";
+import { MODULE_ID, t, CANNOT_ACT, isRunnerGM } from "./constants.js";
 import { canSeeFrom } from "./snapshot.js";
 import { isPlayerCharacter } from "./token-config.js";
 import { isSceneOn } from "./turns.js";
@@ -133,7 +133,7 @@ function canWalk(doc) {
  * and move the rest one step.
  */
 export async function tick() {
-  if ( busy || !game.user.isActiveGM || !game.ready || game.paused ) return;
+  if ( busy || !isRunnerGM() || !game.ready || game.paused ) return;
   if ( !game.settings.get(MODULE_ID, "patrols") ) return;
   const scene = canvas.ready ? canvas.scene : null;
   if ( !scene || !isSceneOn(scene) ) return;

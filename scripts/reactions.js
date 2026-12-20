@@ -28,7 +28,7 @@
  *   what happened (the attack and its roll, never the target's AC), who can react, and with what. The options window
  *   reads it from there (player-options.js), on every screen.
  */
-import { MODULE_ID, CANNOT_ACT, t, wait } from "./constants.js";
+import { MODULE_ID, CANNOT_ACT, t, wait, isRunnerGM } from "./constants.js";
 import { trackingOn, readEconomy } from "./economy.js";
 import { distanceBetween } from "./planner.js";
 
@@ -389,7 +389,7 @@ async function useReaction(entry, option, event) {
  * @param {ChatMessage} message
  */
 export async function onUsageForPause(message) {
-  if ( !game.user.isActiveGM || (message.type !== "usage") || !waiting.size ) return;
+  if ( !isRunnerGM() || (message.type !== "usage") || !waiting.size ) return;
   const activity = message.system?.activity?.uuid ? fromUuidSync(message.system.activity.uuid) : null;
   const actor = activity?.actor;
   if ( !actor ) return;
@@ -418,7 +418,7 @@ export async function onUsageForPause(message) {
  * @param {object} changes
  */
 export async function onPassForPause(combatant, changes) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   const cardId = foundry.utils.getProperty(changes, `flags.${MODULE_ID}.reactionPass`);
   if ( !cardId || !waiting.has(cardId) ) return;
   const card = game.messages.get(cardId);

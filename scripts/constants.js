@@ -51,6 +51,26 @@ export function t(key, data) {
   return data ? game.i18n.format(key, data) : game.i18n.localize(key);
 }
 
+/**
+ * The GM whose screen runs the autopilot (NPC turns, patrols, reaction pauses, light). Normally Foundry's active GM,
+ * but the world setting "Main GM login" can name one GM user: while that user is connected it always runs it, so a
+ * second GM login left in a background tab (where the browser slows its timers right down) can't stall the turns.
+ * If the chosen user isn't connected, Foundry's active GM takes over as before.
+ * @returns {User|null}
+ */
+export function runnerGM() {
+  let id = "";
+  try { id = game.settings.get(MODULE_ID, "mainGM"); } catch ( err ) { /* Not registered yet (very early hooks). */ }
+  const main = id ? game.users.get(id) : null;
+  if ( main?.active && main.isGM ) return main;
+  return game.users.activeGM;
+}
+
+/** Is this screen the one that runs the autopilot? Use instead of game.user.isActiveGM everywhere. */
+export function isRunnerGM() {
+  return !!game.user?.isGM && (runnerGM()?.id === game.user.id);
+}
+
 /** Wait a number of milliseconds (used for the pause between steps so the table can follow). */
 export function wait(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));

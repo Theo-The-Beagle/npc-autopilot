@@ -104,6 +104,11 @@
         "Name": "Default mode for hostile tokens",
         "Hint": "Used for hostile NPC tokens you haven't set with the robot button on the Token HUD. Friendly and neutral tokens default to Off."
       },
+      "MainGM": {
+        "Name": "Main GM login",
+        "Hint": "Which GM login runs the autopilot (NPC turns, patrols, reaction pauses and light) when more than one GM is connected. While the login you pick is connected it always runs it, so a second GM screen left in a background tab can't stall the turns. If it isn't connected, Foundry's active GM runs it instead. Open the chosen login in only one window, or the turns run twice. GM users added later appear after a reload.",
+        "Any": "Any (Foundry's active GM)"
+      },
       "StepDelay": {
         "Name": "Pause between steps (ms)",
         "Hint": "How long to wait between moving, attacking, rolling damage and ending the turn, so the table can follow."
@@ -246,7 +251,7 @@
       "HandBack": "I'll play this turn",
       "Skip": "Skip turn",
       "TooFar": "too far this turn",
-      "ActiveGMOnly": "Only the active GM can run NPC Autopilot cards.",
+      "ActiveGMOnly": "Only the GM screen that runs NPC Autopilot can use these cards (the Main GM login setting, or Foundry's active GM).",
       "DisengageFirst": "<strong>{feature}</strong> to Disengage,",
       "Flee": "<strong>{action}</strong> and pull back {distance} {units}.",
       "DashAction": "Dash",

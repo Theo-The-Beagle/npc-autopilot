@@ -21,7 +21,7 @@
  * canvas.effects.lightSources / darknessSources (each with .shape.contains(x, y), which respects walls).
  */
 
-import { MODULE_ID, t } from "./constants.js";
+import { MODULE_ID, t, isRunnerGM } from "./constants.js";
 
 export const LIGHT = { BRIGHT: "bright", DIM: "dim", DARK: "dark", MAGIC: "magicDark" };
 
@@ -266,7 +266,7 @@ function durationSeconds(item) {
  * light or darkness at the area's centre. Active GM only, so it happens once.
  */
 export async function onCreateRegion(region) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   if ( region.getFlag(MODULE_ID, "lightZone") ) return cutOlderZones(region);
   const uuid = region.getFlag("dnd5e", "item");
   if ( !uuid ) return;
@@ -288,7 +288,7 @@ export async function onCreateRegion(region) {
  * or on the caster. Active GM only (players can't change tokens they don't own).
  */
 export async function onSpellMessage(message) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   if ( message.getFlag("dnd5e", "messageType") !== "usage" ) return;
   const item = await fromUuid(message.getFlag("dnd5e", "item.uuid") ?? "");
   const light = spellLight(item);
@@ -356,7 +356,7 @@ async function unlightToken(tokenDoc) {
 
 /** Hook: deleteRegion. A spell's area was removed: its light or darkness goes too. */
 export async function onDeleteRegion(region) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   const ids = region.parent.lights.filter(l => l.getFlag(MODULE_ID, "region") === region.id).map(l => l.id);
   if ( ids.length ) await region.parent.deleteEmbeddedDocuments("AmbientLight", ids);
 }
@@ -366,7 +366,7 @@ export async function onDeleteRegion(region) {
  * dnd5e's concentration effect carries the spell's uuid as its origin, or in flags.dnd5e.item.
  */
 export async function onConcentrationEnds(effect) {
-  if ( !game.user.isActiveGM || !effect.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING) ) return;
+  if ( !isRunnerGM() || !effect.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING) ) return;
   const itemUuid = effect.origin ?? effect.getFlag("dnd5e", "item")?.uuid;
   for ( const scene of game.scenes ) {
     const ids = scene.lights.filter(l => l.getFlag(MODULE_ID, "concentration")
@@ -377,7 +377,7 @@ export async function onConcentrationEnds(effect) {
 
 /** Hook: updateWorldTime. Spell lights whose duration has passed go out (combat rounds move game time on too). */
 export async function onWorldTime(worldTime) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   for ( const scene of game.scenes ) {
     const lights = scene.lights.filter(l => { const e = l.getFlag(MODULE_ID, "expires"); return e && (e <= worldTime); });
     if ( lights.length ) await scene.deleteEmbeddedDocuments("AmbientLight", lights.map(l => l.id));

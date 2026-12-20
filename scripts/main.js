@@ -6,7 +6,7 @@
  *   hooks -> the toggle button in the token controls, the Token HUD robot, the approval card buttons,
  *            the combat turn hook, and the "GM stepped in" checks.
  */
-import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
+import { MODULE_ID, MODES, FLAGS, t, isRunnerGM } from "./constants.js";
 import { onRenderTokenHUD } from "./token-config.js";
 import { bindCardButtons, updateCard, STATUS } from "./approval-card.js";
 import { updateAreaPreview, clearAreaPreview } from "./area-preview.js";
@@ -40,6 +40,23 @@ Hooks.once("init", () => {
       [MODES.AUTO]: "NPCAUTOPILOT.Mode.auto"
     },
     default: MODES.OFF
+  });
+
+  // Main GM login: which GM user's screen runs the autopilot when more than one GM is connected (constants.js
+  // runnerGM). The list is the world's GM and Assistant GM users when the world loads; a new GM user shows after a
+  // reload. "" = Foundry's active GM, as before.
+  const gmChoices = { "": "NPCAUTOPILOT.Settings.MainGM.Any" };
+  for ( const u of game.data.users ?? [] ) {
+    if ( u.role >= CONST.USER_ROLES.ASSISTANT ) gmChoices[u._id] = u.name;
+  }
+  game.settings.register(MODULE_ID, "mainGM", {
+    name: "NPCAUTOPILOT.Settings.MainGM.Name",
+    hint: "NPCAUTOPILOT.Settings.MainGM.Hint",
+    scope: "world",
+    config: true,
+    type: String,
+    choices: gmChoices,
+    default: ""
   });
 
   game.settings.register(MODULE_ID, "stepDelay", {
@@ -344,7 +361,7 @@ Hooks.on("updateScene", (scene, changes) => {
   const flagPath = `flags.${MODULE_ID}.${FLAGS.SCENE_ENABLED}`;
   if ( !foundry.utils.hasProperty(changes, flagPath) ) return;
   if ( scene === canvas.scene ) ui.controls.render({ reset: true });
-  if ( !isSceneOn(scene) && game.user.isActiveGM ) stopOnScene(scene);
+  if ( !isSceneOn(scene) && isRunnerGM() ) stopOnScene(scene);
 });
 
 /* -------------------------------------------- */
@@ -401,7 +418,7 @@ Hooks.on("deleteCombat", combat => {
   if ( runner.state?.combatId === combat.id ) runner.state.stop("turn");
   // Any card still waiting on a button belongs to a combat that no longer exists: mark it out of date so its
   // buttons go away. Only the active GM writes, so two GMs don't both update the same messages.
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   for ( const message of game.messages ) {
     const card = message.getFlag(MODULE_ID, FLAGS.CARD);
     if ( [STATUS.PENDING, STATUS.WAITING].includes(card?.status) && (card.plan?.combatId === combat.id) ) {

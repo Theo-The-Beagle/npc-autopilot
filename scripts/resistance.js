@@ -13,7 +13,7 @@
  * The autopilot's own save waits (executor.js onSaveMessage) hold until this is decided, so a resisted save counts
  * as saved there too.
  */
-import { MODULE_ID, MODES, FLAGS, t } from "./constants.js";
+import { MODULE_ID, MODES, FLAGS, t, isRunnerGM } from "./constants.js";
 import { isEligible, getMode } from "./token-config.js";
 import { averageOf } from "./actions.js";
 
@@ -29,7 +29,7 @@ const waiting = new Map();
  * @returns {{actor: Actor5e, tokenDoc: TokenDocument, mode: string}|null}
  */
 export function resistanceCandidate(message) {
-  if ( !game.user.isActiveGM || (message.type !== "save") ) return null;
+  if ( !isRunnerGM() || (message.type !== "save") ) return null;
   if ( !game.settings.get(MODULE_ID, "legendaryResistance") ) return null;
   const system = message.system;
   if ( (system?.type === "death") || system?.resisted || !system?.canResist ) return null; // canResist: failed, uses left.

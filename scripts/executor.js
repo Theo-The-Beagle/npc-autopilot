@@ -15,7 +15,7 @@
  * It also keeps track of the turn in progress (TurnState) so the GM can stop it at any moment:
  * the toggle/hotkey, moving the token by hand, or using one of its actions all stop the autopilot for that turn.
  */
-import { MODULE_ID, FLAGS, t, wait } from "./constants.js";
+import { MODULE_ID, FLAGS, t, wait, isRunnerGM } from "./constants.js";
 import { resistanceCandidate, decideResistance } from "./resistance.js";
 import { buildPlan, distanceBetween } from "./planner.js";
 import { isDowned } from "./snapshot.js";
@@ -952,7 +952,7 @@ async function placeTemplate(state, activity, area, concentration=null) {
  * @param {ActiveEffect} effect
  */
 export async function removeConcentrationAreas(effect) {
-  if ( !game.user.isActiveGM ) return;
+  if ( !isRunnerGM() ) return;
   if ( !effect.statuses?.has(CONFIG.specialStatusEffects.CONCENTRATING) ) return;
   for ( const scene of game.scenes ) {
     const ids = scene.regions.filter(r => r.getFlag(MODULE_ID, "concentration") === effect.uuid).map(r => r.id);
@@ -1095,7 +1095,7 @@ export function settleSave(state, outcome, tokenId=null) {
  * @returns {boolean}  Whether it was a save the autopilot was waiting for.
  */
 export function onSaveMessage(message) {
-  if ( !game.user.isActiveGM ) return false;
+  if ( !isRunnerGM() ) return false;
   const state = runner.state;
   if ( !state?.saveWaits?.size || (message.type !== "save") ) return false;
   const roll = message.rolls?.[0];
