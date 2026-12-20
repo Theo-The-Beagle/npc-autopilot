@@ -623,7 +623,7 @@ export function listSaveFeatures(actor, { activation="action" }={}) {
       if ( maxHp ) requires.maxHp = maxHp;
       const sizes = targeting.match(/one ((?:(?:tiny|small|medium|large|huge|gargantuan)(?:,? or |, )?)+) creature/i)?.[1];
       if ( sizes ) requires.sizes = [...sizes.toLowerCase().matchAll(/tiny|small|medium|large|huge|gargantuan/g)].map(m => SIZE_WORDS[m[0]]);
-      const types = targeting.match(/is an? ([A-Za-z]+(?:,? or an? [A-Za-z]+|, an? [A-Za-z]+)*)/i)?.[1];
+      const types = targeting.match(/is an? ([A-Za-z]+(?:,? or (?:an? )?[A-Za-z]+|, (?:an? )?[A-Za-z]+)*)/i)?.[1];
       if ( types ) {
         const known = [...types.toLowerCase().matchAll(/[a-z]+/g)].map(m => m[0]).filter(w => CONFIG.DND5E.creatureTypes[w]);
         if ( known.length ) requires.types = known;
