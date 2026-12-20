@@ -62,6 +62,8 @@ export function takeSnapshot(tokenDoc, combat, { usedMovement=0 }={}) {
     // Morale (planner.js): mindless creatures and ones the GM set to "Fights to the death" never flee or surrender.
     mindless: (int <= 5) && MINDLESS_TYPES.includes(type),
     fearless: !!tokenDoc.getFlag(MODULE_ID, FLAGS.FIGHT_TO_DEATH),
+    // The GM's "Runs when this many of its side are down" from the robot dialog (0 = only the usual morale rules).
+    fleeAfter: Math.max(0, Math.floor(Number(tokenDoc.getFlag(MODULE_ID, FLAGS.FLEE_AFTER)) || 0)),
     npc: actor.type === "npc" && !actor.hasPlayerOwner };
 
   // Everyone else in this combat who is on the same scene and still standing.

@@ -722,11 +722,17 @@ function addBonusHeal(plan, snap, ctx, heals) {
  *  - Badly hurt: HP at or below its tactics profile's threshold (Brute 15%, Archer 25%, Coward 50%; Guardian never).
  *  - Group morale (NPCs only): half or more of its side in this fight is down or has surrendered, there were at least
  *    three of them, and it's at half HP or below.
+ *  - Flee count (the GM's "Runs when this many of its side are down" in the robot dialog): at least that many of its
+ *    side are down or have surrendered. This one ignores its HP and doesn't wait for an enemy to be in reach: the
+ *    group is routed, so it leaves the fight.
  * @returns {{key: string, data: object}|null}  The reason, for the card; null to stand and fight.
  */
 function fleeReason(snap, ctx) {
   const { self, side } = snap;
   if ( self.mindless || self.fearless || !self.hpMax ) return null;
+  if ( self.fleeAfter && (side.down >= self.fleeAfter) ) {
+    return { key: "NPCAUTOPILOT.Why.FleeCount", data: { down: side.down, total: side.total } };
+  }
   const here = { x: self.tokenDoc.x, y: self.tokenDoc.y };
   if ( !snap.enemies.some(e => e.able && (distanceBetween(snap, here, e) <= e.speed + e.reach)) ) return null;
   const share = self.hp / self.hpMax;

@@ -155,6 +155,10 @@ export async function openTokenSettings(tokenDoc) {
       ${check("fightToDeath", FLAGS.FIGHT_TO_DEATH)}
     </div>
     <div class="form-group">
+      <label>${t("NPCAUTOPILOT.Dialog.FleeAfter")}</label>
+      <input type="number" name="fleeAfter" min="0" max="99" step="1" value="${Math.max(0, Number(tokenDoc.getFlag(MODULE_ID, FLAGS.FLEE_AFTER)) || 0)}">
+    </div>
+    <div class="form-group">
       <label>${t("NPCAUTOPILOT.Dialog.Surrendered")}</label>
       ${check("surrendered", FLAGS.SURRENDERED)}
     </div>
@@ -246,6 +250,7 @@ export async function openTokenSettings(tokenDoc) {
     if ( morale && !isPlayerCharacter(doc.actor) ) {
       update[`flags.${MODULE_ID}.${FLAGS.FIGHT_TO_DEATH}`] = !!data.fightToDeath;
       update[`flags.${MODULE_ID}.${FLAGS.SURRENDERED}`] = !!data.surrendered;
+      update[`flags.${MODULE_ID}.${FLAGS.FLEE_AFTER}`] = Math.max(0, Math.floor(Number(data.fleeAfter) || 0));
     }
     if ( brainBox && !isPlayerCharacter(doc.actor) ) {
       update[`flags.${MODULE_ID}.${BRAIN_FLAGS.BRAIN}`] = data.brain;
@@ -269,7 +274,8 @@ export async function openTokenSettings(tokenDoc) {
  * The settings that belong to the character rather than to one token on one map. Patrol settings point at a drawing
  * on one scene, and Surrendered is about one fight, so those stay per token.
  */
-const SHARED_FLAGS = [FLAGS.MODE, FLAGS.TACTICS, FLAGS.FIGHT_TO_DEATH, BRAIN_FLAGS.BRAIN, BRAIN_FLAGS.PERSONALITY];
+const SHARED_FLAGS = [FLAGS.MODE, FLAGS.TACTICS, FLAGS.FIGHT_TO_DEATH, FLAGS.FLEE_AFTER, BRAIN_FLAGS.BRAIN,
+  BRAIN_FLAGS.PERSONALITY];
 
 /**
  * For each saved token that is linked to its actor (a named character like Renaer Neverember): copy its character

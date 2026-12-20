@@ -34,7 +34,8 @@ export const FLAGS = {
   CARD: "card",             // Chat message flag: marks our approval/log cards and holds their state.
   ACTED_ROUND: "actedRound", // Combatant flag: the round the autopilot last took this combatant's turn in.
   FIGHT_TO_DEATH: "fightToDeath", // Token flag: never flees or surrenders (the GM's choice in the robot dialog).
-  SURRENDERED: "surrendered"      // Token flag: it gave up. It takes no turns, and nobody's autopilot attacks it.
+  SURRENDERED: "surrendered",     // Token flag: it gave up. It takes no turns, and nobody's autopilot attacks it.
+  FLEE_AFTER: "fleeAfter"         // Token flag: it runs once this many of its side are down, whatever its HP (0 = off).
 };
 
 /**

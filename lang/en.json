@@ -27,8 +27,9 @@
       "Save": "Save",
       "PCHint": "A player character: the autopilot moves it and rolls its attacks for it. Saves and death saves stay with its player.",
       "FightToDeath": "Fights to the death",
+      "FleeAfter": "Runs when this many of its side are down",
       "Surrendered": "Surrendered",
-      "MoraleHint": "Fights to the death: it never flees or surrenders. Surrendered: it has given up, so it takes no turns and no autopilot attacks it; untick to have it fight again.",
+      "MoraleHint": "Runs when this many of its side are down: 0 leaves it to the usual morale rules; 2 makes it run once 2 others on its side are dead, unconscious, incapacitated or have surrendered, however healthy it is. Fights to the death: it never flees or surrenders. Surrendered: it has given up, so it takes no turns and no autopilot attacks it; untick to have it fight again.",
       "Brain": "Brain",
       "Personality": "Personality (for the AI)",
       "PersonalityPlaceholder": "e.g. Cruel goblin boss: bullies the weak, runs when it goes badly",
@@ -372,6 +373,7 @@
       "HealAlly": "{target} is hurt ({hp}/{max} HP)",
       "HealDowned": "{target} is down and healing gets them back up",
       "FleeMorale": "{down} of the {total} on its side are down and it's hurt ({hp}/{max} HP)",
+      "FleeCount": "{down} of the {total} on its side are down, so it runs",
       "Cornered": "it can't get away",
       "FleeChoice": "it chose to pull back"
     },
