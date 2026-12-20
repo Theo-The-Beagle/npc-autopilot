@@ -2,7 +2,9 @@
  * Per-token settings: the robot button on the Token HUD and the small dialog it opens.
  *
  * Settings live as flags on the TokenDocument (not the Actor), so two goblins from the same stat block can play
- * differently, and copying a configured token copies its settings.
+ * differently, and copying a configured token copies its settings. Named characters are the exception: when a token
+ * is linked to its actor (and "Linked tokens share robot settings" is on), saving also copies the character settings
+ * to the actor's prototype token and its other tokens, so the next token placed, on any scene, starts with them.
  */
 import { MODULE_ID, MODES, TACTICS, FLAGS, t } from "./constants.js";
 import { BRAIN_FLAGS, BRAINS, getBrain, getPersonality } from "./brain.js";
@@ -259,5 +261,46 @@ export async function openTokenSettings(tokenDoc) {
     return update;
   });
   await tokenDoc.parent.updateEmbeddedDocuments("Token", updates);
+  if ( game.settings.get(MODULE_ID, "shareLinked") ) await shareWithLinkedTokens(targets, updates);
   if ( canvas.tokens.hud?.rendered ) canvas.tokens.hud.render(); // Refresh so the robot shows its new state.
+}
+
+/**
+ * The settings that belong to the character rather than to one token on one map. Patrol settings point at a drawing
+ * on one scene, and Surrendered is about one fight, so those stay per token.
+ */
+const SHARED_FLAGS = [FLAGS.MODE, FLAGS.TACTICS, FLAGS.FIGHT_TO_DEATH, BRAIN_FLAGS.BRAIN, BRAIN_FLAGS.PERSONALITY];
+
+/**
+ * For each saved token that is linked to its actor (a named character like Renaer Neverember): copy its character
+ * settings to the actor's prototype token, so a token placed later (after deleting this one, or on another scene)
+ * starts with them, and to the actor's other linked tokens already placed on any scene.
+ * @param {TokenDocument[]} docs    The tokens the dialog saved.
+ * @param {object[]} updates        The update for each of them, same order (dotted "flags.npc-autopilot.x" keys).
+ */
+async function shareWithLinkedTokens(docs, updates) {
+  const done = new Set(); // One pass per actor, even if two of its tokens were selected.
+  for ( const [i, doc] of docs.entries() ) {
+    const actor = doc.actorLink ? doc.actor : null;
+    if ( !actor || done.has(actor.id) ) continue;
+    done.add(actor.id);
+
+    // Only the shared settings this save actually wrote (a player character's dialog has no Brain box, for example).
+    const flags = {};
+    for ( const key of SHARED_FLAGS ) {
+      const path = `flags.${MODULE_ID}.${key}`;
+      if ( path in updates[i] ) flags[path] = updates[i][path];
+    }
+    if ( foundry.utils.isEmpty(flags) ) continue;
+
+    // The prototype token: "prototypeToken.flags.npc-autopilot.mode" and so on.
+    const proto = Object.fromEntries(Object.entries(flags).map(([k, v]) => [`prototypeToken.${k}`, v]));
+    await actor.update(proto);
+
+    // Its other linked tokens, on every scene (scenes not being viewed included).
+    for ( const scene of game.scenes ) {
+      const others = scene.tokens.filter(t => t.actorLink && (t.actorId === actor.id) && (t !== doc));
+      if ( others.length ) await scene.updateEmbeddedDocuments("Token", others.map(t => ({ _id: t.id, ...flags })));
+    }
+  }
 }

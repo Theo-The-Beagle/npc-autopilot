@@ -59,6 +59,17 @@ Hooks.once("init", () => {
     default: ""
   });
 
+  // Named characters (tokens linked to their actor, like Renaer) keep the same robot settings on every scene: saving
+  // the dialog also writes them to the actor's prototype token and to its other placed tokens. On by default.
+  game.settings.register(MODULE_ID, "shareLinked", {
+    name: "NPCAUTOPILOT.Settings.ShareLinked.Name",
+    hint: "NPCAUTOPILOT.Settings.ShareLinked.Hint",
+    scope: "world",
+    config: true,
+    type: Boolean,
+    default: true
+  });
+
   game.settings.register(MODULE_ID, "stepDelay", {
     name: "NPCAUTOPILOT.Settings.StepDelay.Name",
     hint: "NPCAUTOPILOT.Settings.StepDelay.Hint",

@@ -219,6 +219,7 @@ concentration ends, or when its duration has passed in game time.
 | --- | --- | --- |
 | Default mode for hostile tokens | Off | Mode for hostile NPCs you haven't set yourself |
 | Main GM login | Any | Which GM login runs the autopilot when more than one GM is connected. The one you pick always runs it while it's connected, so a second GM window left in a background tab (where the browser slows its timers) can't stall NPC turns. Open that login in one window only |
+| Linked tokens share robot settings | On | For named characters (tokens linked to their actor): saving the robot dialog also saves Mode, Tactics, Fights to the death, Brain and Personality on the actor's prototype token and its tokens on other scenes, so re-placing the token or using it on another map keeps them. Patrols and Surrendered stay per token |
 | Pause between steps (ms) | 700 | Time between move, attack, damage and end of turn |
 | Log Auto turns in chat | On | GM-only card after each Auto turn |
 | Roll NPC dice digitally | On | If you use manual dice entry, the autopilot's own rolls skip it (your dice setting isn't changed) |

@@ -109,6 +109,10 @@
         "Hint": "Which GM login runs the autopilot (NPC turns, patrols, reaction pauses and light) when more than one GM is connected. While the login you pick is connected it always runs it, so a second GM screen left in a background tab can't stall the turns. If it isn't connected, Foundry's active GM runs it instead. Open the chosen login in only one window, or the turns run twice. GM users added later appear after a reload.",
         "Any": "Any (Foundry's active GM)"
       },
+      "ShareLinked": {
+        "Name": "Linked tokens share robot settings",
+        "Hint": "For named characters whose tokens are linked to their actor: saving the robot dialog also saves Mode, Tactics, Fights to the death, Brain and Personality to the actor's prototype token and to its tokens on every other scene, so a token you delete and place again, or place on another map, keeps them. Patrol settings and Surrendered stay with each token."
+      },
       "StepDelay": {
         "Name": "Pause between steps (ms)",
         "Hint": "How long to wait between moving, attacking, rolling damage and ending the turn, so the table can follow."
