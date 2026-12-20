@@ -13,6 +13,10 @@
  *
  * WHAT SPENDS WHAT (onPostUseActivity, on the screen of whoever used it, so only one screen writes)
  *   - An activity with activation "bonus" spends a bonus action; "reaction" spends a reaction.
+ *   - Weapon attacks are counted when the attack is rolled (dnd5e.rollAttack), not when the weapon is pressed, so
+ *     pressing one and then doing something else costs nothing. Everything else is counted when it's used.
+ *   - A spell that lets you attack as part of casting it (2024 True Strike adds a "Spellcasting Attack" to the
+ *     weapon): the cast spends the action and that one attack is free.
  *   - "action" on the creature's own turn spends an action. Off its turn it spends its reaction instead: that's an
  *     opportunity attack or a readied action.
  *   - The Attack action covers several attacks. The first weapon attack spends the action and leaves the rest of the
@@ -181,38 +185,105 @@ function multiattackCount(actor) {
 }
 
 /**
+ * The enchantment that added this activity to its weapon, if a spell made it: True Strike (2024) adds a "Spellcasting
+ * Attack" to the weapon, and dnd5e marks that activity with flags.dnd5e.dependentOn = the enchantment's id.
+ * @param {Activity} activity
+ * @returns {string|null}   The uuid of the spell activity that cast the enchantment (the effect's origin).
+ */
+function grantingSpell(activity) {
+  const effectId = activity.flags?.dnd5e?.dependentOn;
+  const effect = effectId ? activity.item?.effects.get(effectId) : null;
+  return effect?.origin ?? null;
+}
+
+/**
+ * The combatant whose count this activity changes, and whether it's that creature's own turn; null when nothing is
+ * counted (tracking off, the autopilot playing a legendary action, or this screen doesn't own the creature).
+ * @param {Activity} activity
+ * @returns {{combatant: Combatant, onTurn: boolean}|null}
+ */
+function whoSpends(activity) {
+  if ( !trackingOn() ) return null;
+  const actor = activity?.actor;
+  if ( !actor ) return null;
+  // The autopilot playing this creature's legendary action: legendary actions have their own count (dnd5e's).
+  if ( (runner.state instanceof LegendaryState) && (runner.state.actor?.uuid === actor.uuid) ) return null;
+  const combatant = combatantForActor(actor);
+  if ( !combatant?.isOwner ) return null;
+  return { combatant, onTurn: combatant.combat.combatant?.id === combatant.id };
+}
+
+/**
  * Hook: dnd5e.postUseActivity(activity, usageConfig, results) (dnd5e 6.1.1), after an activity has been used and its
  * card posted. Fires only on the screen of whoever used it.
+ *
+ * Weapon attacks are NOT counted here but when their attack is rolled (onRollAttack below): pressing a weapon and
+ * then changing your mind without rolling (picking True Strike instead, say) mustn't cost an action.
  * @param {Activity} activity
  */
 export function onPostUseActivity(activity) {
-  if ( !trackingOn() ) return;
-  const actor = activity.actor;
-  if ( !actor ) return;
-  // The autopilot playing this creature's legendary action: legendary actions have their own count (dnd5e's).
-  if ( (runner.state instanceof LegendaryState) && (runner.state.actor?.uuid === actor.uuid) ) return;
-  const combatant = combatantForActor(actor);
-  if ( !combatant?.isOwner ) return;
-  const onTurn = combatant.combat.combatant?.id === combatant.id;
+  const who = whoSpends(activity);
+  if ( !who ) return;
+  const { combatant, onTurn } = who;
 
   // Action Surge: one more action this turn (its own activation is "special", so it spends nothing).
   if ( onTurn && (activity.item?.system.identifier === "action-surge") ) return adjustExtra(combatant, "action", 1);
 
+  if ( isWeaponAttack(activity) ) return; // Counted when rolled.
   const type = activity.activation?.type;
   if ( type === "reaction" ) return spend(combatant, "reaction");
   if ( type === "bonus" ) return spend(combatant, "bonus");
   if ( type !== "action" ) return;
-  if ( !onTurn ) return spend(combatant, "reaction"); // Opportunity attack or readied action.
+  if ( !onTurn ) return spend(combatant, "reaction"); // Readied action.
 
   return changeEconomy(combatant, state => {
+    state.used.action += 1;
+    state.attacks = isMultiattack(activity.item) ? multiattackCount(activity.actor) : 0;
+    // A spell that enchants a weapon (True Strike) and lets you attack with it as part of the casting: remember the
+    // cast, so that attack (onRollAttack) costs nothing more.
+    if ( (activity.type === "enchant") && (activity.item?.type === "spell") ) {
+      state.spellAttacks = [...(state.spellAttacks ?? []), activity.uuid];
+    }
+  });
+}
+
+/**
+ * Hook: dnd5e.rollAttack(rolls, {subject, ammoUpdate}) (dnd5e 6.1.1), after an attack roll. Fires only on the screen
+ * of whoever rolled it. Spends what a weapon attack costs:
+ *   - The attack a spell grants (True Strike's Spellcasting Attack), right after casting it this turn: nothing more.
+ *   - Off its own turn: a reaction (an opportunity attack).
+ *   - On its turn: one of the Attack action's attacks if any are left (Extra Attack, Multiattack); else an action,
+ *     which opens the Attack action and leaves its remaining attacks.
+ * Spell attacks (Fire Bolt) were already counted when the spell was cast.
+ * @param {Roll[]} rolls
+ * @param {{subject: Activity|null}} data
+ */
+export function onRollAttack(rolls, { subject: activity }={}) {
+  if ( !activity || !isWeaponAttack(activity) ) return;
+  const type = activity.activation?.type;
+  if ( !["action", "bonus", "reaction"].includes(type) ) return; // Legendary or free attacks cost nothing.
+  const who = whoSpends(activity);
+  if ( !who ) return;
+  const { combatant, onTurn } = who;
+  if ( type === "reaction" ) return spend(combatant, "reaction");
+  if ( type === "bonus" ) return spend(combatant, "bonus");
+  if ( !onTurn ) return spend(combatant, "reaction"); // Opportunity attack.
+
+  const spell = grantingSpell(activity);
+  return changeEconomy(combatant, state => {
+    // Part of a spell cast this turn: it was paid for when the spell was cast (once per casting).
+    const cast = state.spellAttacks ?? [];
+    if ( spell && cast.includes(spell) ) {
+      cast.splice(cast.indexOf(spell), 1);
+      state.spellAttacks = cast;
+      return;
+    }
     // A weapon attack while the Attack action still has attacks left: use one of those.
-    if ( isWeaponAttack(activity) && (state.attacks > 0) ) {
+    if ( state.attacks > 0 ) {
       state.attacks -= 1;
       return;
     }
     state.used.action += 1;
-    if ( isMultiattack(activity.item) ) state.attacks = multiattackCount(actor);
-    else if ( isWeaponAttack(activity) ) state.attacks = attacksPerAction(actor) - 1;
-    else state.attacks = 0;
+    state.attacks = attacksPerAction(activity.actor) - 1;
   });
 }

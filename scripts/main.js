@@ -16,7 +16,7 @@ import {
 } from "./turns.js";
 import { runner, onPostRollConfiguration, onPauseGame, onSaveMessage, removeConcentrationAreas, onPreRollDamage } from "./executor.js";
 import { bindResistButtons, onSaveForResistance } from "./resistance.js";
-import { onPostUseActivity } from "./economy.js";
+import { onPostUseActivity, onRollAttack } from "./economy.js";
 import { bindPauseButtons, onUsageForPause, onPassForPause } from "./reactions.js";
 import { AISettings, warmUp } from "./brain.js";
 import { startPatrols, resetPatrols, onPreCreateToken } from "./patrols.js";
@@ -444,6 +444,7 @@ Hooks.on("moveToken", onMoveToken);
 Hooks.on("pauseGame", onPauseGame);       // Pausing the game pauses an autopilot move under way.
 Hooks.on("dnd5e.preUseActivity", onPreUseActivity);
 Hooks.on("dnd5e.postUseActivity", onPostUseActivity); // Spend the action, bonus action or reaction it took.
+Hooks.on("dnd5e.rollAttack", onRollAttack); // Weapon attacks are counted when rolled (pressing one and backing out is free).
 
 // Save spells: the target's saving throw arriving in chat (from the spell card, a sheet, or a roll request).
 // A legendary creature's failed save: use legendary resistance? (resistance.js; the saves the autopilot is waiting on
