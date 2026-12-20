@@ -225,6 +225,10 @@ export async function openTokenSettings(tokenDoc) {
   // DialogV2.input resolves to the form's values, or null if the dialog was closed.
   const data = await foundry.applications.api.DialogV2.input({
     window: { title: `${t("NPCAUTOPILOT.Title")}: ${tokenDoc.name}`, icon: "fa-solid fa-robot" },
+    // The dialog is taller than a small window (or the desktop app's browser pane): the class lets the CSS cap its
+    // height and scroll its contents, and it opens near the top so the Save button can always be reached.
+    classes: ["npca-robot-dialog"],
+    position: { top: 20 },
     content,
     ok: { label: t("NPCAUTOPILOT.Dialog.Save"), icon: "fa-solid fa-floppy-disk" }
   });

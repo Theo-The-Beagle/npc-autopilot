@@ -101,3 +101,7 @@
 .npca-options .npca-pause { margin: 0 0 6px; padding: 6px; border: 2px solid #6a4fc4; border-radius: 4px; background: rgba(106, 79, 196, 0.12); }
 .npca-options .npca-pause-options { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; }
 .npca-options .npca-pause-options button { width: auto; flex: 0 0 auto; padding: 0 8px; }
+
+/* Robot dialog (Token HUD): never taller than the window; its contents scroll so Mode, Brain and Save stay reachable. */
+.application.npca-robot-dialog { max-height: calc(100vh - 40px); }
+.application.npca-robot-dialog .window-content { overflow-y: auto; max-height: calc(100vh - 90px); }
