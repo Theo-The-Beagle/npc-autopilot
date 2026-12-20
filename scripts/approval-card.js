@@ -337,11 +337,16 @@ function describeResult(result, plan, units) {
       const how = a.save.by === "gm" ? t("NPCAUTOPILOT.Log.SaveByGM") : a.save.by === "rule" ? t("NPCAUTOPILOT.Log.SaveAuto")
         : (a.save.total !== null ? t("NPCAUTOPILOT.Log.SaveRoll", { total: a.save.total, dc: a.save.dc }) : "")
         + (a.save.resisted ? t("NPCAUTOPILOT.Log.SaveResisted") : "");
-      const outcomeKey = !a.save.outcome ? null : a.save.outcome === "failed" ? "NPCAUTOPILOT.Log.SaveFailed"
+      const outcomeKey = !a.save.outcome ? null
+        : a.save.outcome === "failed" ? (a.noDamage ? "NPCAUTOPILOT.Log.SaveFailedPlain" : "NPCAUTOPILOT.Log.SaveFailed")
         : (a.damage ? "NPCAUTOPILOT.Log.SaveHalf" : "NPCAUTOPILOT.Log.SaveNone");
       if ( outcomeKey ) parts.push(t("NPCAUTOPILOT.Log.Save", { attack: esc(a.name), target: esc(a.targetName ?? ""),
         ability: abilityName(a.save.ability), how, outcome: t(outcomeKey, { damage: a.damage })
           + (a.applied ? ` ${t("NPCAUTOPILOT.Log.Applied")}` : "") }));
+      // A save feature's extra effect on a failure (Devour Intellect: Stunned), or one the GM resolves (Steal Body).
+      if ( a.conditions?.length ) parts.push(t("NPCAUTOPILOT.Log.Conditions", { target: esc(a.targetName ?? ""),
+        conditions: a.conditions.map(esc).join(", ") }));
+      if ( a.special ) parts.push(t("NPCAUTOPILOT.Log.Special", { attack: esc(a.name), target: esc(a.targetName ?? "") }));
     } else if ( a.autoHit ) {
       parts.push(t("NPCAUTOPILOT.Log.AutoHit", { attack: esc(a.name), target: esc(a.targetName ?? ""), outcome,
         darts: a.darts ? t("NPCAUTOPILOT.Log.Darts", { count: a.darts }) : "" }));

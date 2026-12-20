@@ -49,7 +49,7 @@ import { TACTICS, MODULE_ID, FLAGS } from "./constants.js";
 import { takeSnapshot, canSeeFrom } from "./snapshot.js";
 import { findApproaches, reachableSpaces } from "./pathing.js";
 import { getTactics } from "./token-config.js";
-import { listAttacks, listSpells, listAreaFeatures, listHeals, listLegendary, parseMultiattack, findBonusDisengage, attackMode, hitChance,
+import { listAttacks, listSpells, listAreaFeatures, listSaveFeatures, meetsRequirements, listHeals, listLegendary, parseMultiattack, findBonusDisengage, attackMode, hitChance,
   saveFailChance, attacksPerAction } from "./actions.js";
 import { prepareArea, pointCandidates, bestAreaAt, verifyPlacement, regionShapeData } from "./areas.js";
 import { attackEdge, seesInvisible } from "./conditions.js";
@@ -140,7 +140,7 @@ export function buildPlan(tokenDoc, combat, { targetId, gmChoice=false, rank=0, 
     plan.combatantId = combat.combatants.find(c => c.tokenId === tokenDoc.id)?.id ?? null;
   }
   const everything = legendary ? listLegendary(actor, { anyCost: !!legendary.replan })
-    : [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor)];
+    : [...listAttacks(actor), ...listSpells(actor), ...listAreaFeatures(actor), ...listSaveFeatures(actor)];
   // Healing (actions.js listHeals): none while re-checking an attack mid-turn, nor as a legendary action.
   const heals = (attacksOnly || legendary) ? [] : listHeals(actor);
   if ( !everything.length && !heals.length ) {
@@ -412,6 +412,8 @@ function bestRoutineAt(snap, ctx, here, enemy) {
     for ( const slot of way.slots ) {
       let pick = null;
       for ( const a of slot.attacks ) {
+        // Save features that only work on some creatures (Steal Body: helpless, 10 HP or fewer, a Humanoid or Beast).
+        if ( a.requires && !meetsRequirements(a.requires, enemy.actor, { downed: !!enemy.downed }) ) continue;
         const needsSight = !((a.type === "melee") && (distance <= a.reach));
         const canThrow = (thrown.get(a.itemId) ?? 0) < a.quantity;
         const mode = attackMode(a, distance, { lineOfSight: needsSight ? sight() : true,
@@ -445,7 +447,15 @@ function bestRoutineAt(snap, ctx, here, enemy) {
         // A spell's damage counts only up to the target's HP: overkill doesn't justify spending a bigger slot.
         const landed = a.avgDamage * share;
         const damageWorth = a.spell ? Math.min(landed, Math.max(1, enemy.hp)) : landed;
-        const worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : damageWorth;
+        let worth = enemy.downed ? DOWNED_FAILURE * (1 + Math.min(crit, chance) / Math.max(chance, 0.01)) : damageWorth;
+        // What a failed save does besides damage (save features): a condition such as Stunned counts for its worth,
+        // and one that takes the target out for good (Steal Body) for the target's HP plus a big bonus. Only on a
+        // failure, so scaled by failChance against `chance` (the chance any damage lands).
+        if ( a.onFail && (failChance !== null) ) {
+          const ratio = failChance / Math.max(chance, 0.01);
+          if ( a.onFail.kills ) worth = Math.max(worth, 0) + ratio * (Math.max(1, enemy.hp) + 20);
+          else if ( !enemy.downed ) worth += ratio * a.onFail.worth;
+        }
         const value = chance * worth * (mode.mode === "melee" ? 1 : ctx.profile.ranged);
         if ( !pick || (value > pick.value) ) pick = { attack: a, mode, edge, chance, failChance, value, damage: chance * landed,
           failures: enemy.downed ? chance * (1 + (Math.min(crit, chance) / Math.max(chance, 0.01))) : 0 };
@@ -459,7 +469,7 @@ function bestRoutineAt(snap, ctx, here, enemy) {
     if ( !chosen.length ) continue;
     // Spending a spell slot or a daily use costs something, so a caster saves its big slots for when they count
     // (a bigger slot wins only when the extra damage is worth it, e.g. to finish someone off).
-    let value = chosen.reduce((s, c) => s + c.value - (c.attack.spell?.cost ?? 0), 0);
+    let value = chosen.reduce((s, c) => s + c.value - (c.attack.spell?.cost ?? c.attack.feature?.cost ?? 0), 0);
     // Damage past the target's HP is mostly wasted: it counts for a quarter (leftover attacks of a Multiattack can
     // still switch to someone else once it drops). Spells already count only up to its HP.
     if ( !enemy.downed && !chosen.some(c => c.attack.spell) ) value -= Math.max(0, expected - enemy.hp) * 0.75;
@@ -927,7 +937,9 @@ function finish(plan, choice, snap, ctx) {
       advantage: c.edge.ours.advantage, disadvantage: c.edge.ours.disadvantage, edge: c.edge.edge,
       toHit: c.attack.toHit, chance: Math.round(c.chance * 100), avgDamage: Math.round(c.attack.avgDamage * 10) / 10,
       autoHit: !!c.attack.autoHit, darts: c.attack.darts ?? 1, spell: c.attack.spell ?? null,
-      save: c.attack.save ?? null, failChance: c.failChance === null ? null : Math.round(c.failChance * 100)
+      save: c.attack.save ?? null, failChance: c.failChance === null ? null : Math.round(c.failChance * 100),
+      // Save features (listSaveFeatures): what a failure does, and no damage roll for one that deals none.
+      onFail: c.attack.onFail ?? null, noDamage: !!c.attack.noDamage
     })),
     expected: Math.round(best.expected * 10) / 10,
     totalCost: plan.moveCost

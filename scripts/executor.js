@@ -501,6 +501,20 @@ async function makeAttack(state, attack, targetDoc, delay) {
   }
   await step(state, delay);
 
+  // ---- Save features with no damage (Steal Body): just the save, then what a failure does ------------------------
+  if ( attack.save && attack.noDamage ) {
+    entry.noDamage = true;
+    const outcomes = await waitForSaves(state, [targetDoc], { ...entry.save, origin: usage.message?.id ?? null,
+      activity: useActivity, attackName: attack.name });
+    const outcome = outcomes.get(targetDoc.id) ?? null;
+    recordSave(entry, outcome);
+    if ( !outcome ) return { ...entry, hit: false, note: "NPCAUTOPILOT.Log.SaveNoAnswer",
+      ...(state.live ? {} : { stopped: state.stopReason ?? "turn" }) };
+    entry.hit = outcome.result === "failed";
+    if ( entry.hit ) await applyFailEffects(state, attack, item, targetDoc, entry);
+    return entry;
+  }
+
   // ---- Roll damage (once per dart for Magic Missile), then apply it ----------------------------------------------
   // Activity#rollDamage(config, dialog, message) -> DamageRoll[]. isCritical uses your world's dnd5e critical
   // settings (Combat Configuration -> Critical Damage). Magic Missile's darts strike at the same moment, so each dart
@@ -545,6 +559,8 @@ async function makeAttack(state, attack, targetDoc, delay) {
   }
 
   await applyRolledDamage(state, targetDoc, rolled, damageMessage, multiplier * reactionMultiplier, entry, downed);
+  // A save feature's condition on a failure (Devour Intellect: Stunned).
+  if ( attack.onFail && (entry.save?.outcome === "failed") ) await applyFailEffects(state, attack, item, targetDoc, entry);
 
   // ---- Reaction pause after the damage (reactions.js): Hellish Rebuke and the like --------------------------------
   if ( entry.applied && (entry.damage > 0) && state.live ) {
@@ -647,6 +663,55 @@ async function useHeal(state, heal, targetDoc) {
     state.executing = false;
     canvas.tokens?.setTargets(previousTargets, { mode: "replace" });
   }
+}
+
+/**
+ * What a failed save against a save feature does (listSaveFeatures' onFail): copy the activity's effects (Devour
+ * Intellect's Stunned) onto the target, lasting 1 round ("until the end of its next turn"), the way dnd5e's "apply
+ * effect" button would; a feature without effects but with a condition in its text gets that condition. Something
+ * the autopilot can't do itself (Steal Body's possession) is left to the GM: the card says so (entry.special).
+ * Only if "Apply damage on a hit" is on, like damage.
+ * @param {TurnState} state
+ * @param {object} attack        The plan's attack (with onFail).
+ * @param {Item5e} item          The feature.
+ * @param {TokenDocument} targetDoc
+ * @param {object} entry         The log entry: gets `conditions` (names) and `special`.
+ */
+async function applyFailEffects(state, attack, item, targetDoc, entry) {
+  const onFail = attack.onFail;
+  if ( !onFail ) return;
+  if ( onFail.kills ) entry.special = true;
+  const actor = targetDoc.actor;
+  if ( !actor || !game.settings.get(MODULE_ID, "applyDamage") ) return;
+  const names = [];
+  try {
+    if ( onFail.effectIds?.length ) {
+      const data = onFail.effectIds.map(id => item.effects.get(id)).filter(Boolean).map(effect => {
+        const copy = effect.toObject();
+        delete copy._id;
+        copy.transfer = false;
+        copy.origin = item.uuid;
+        copy.duration = { ...(copy.duration ?? {}), value: 1, units: "rounds" };
+        names.push(...(effect.statuses.size ? [...effect.statuses].map(statusName) : [effect.name]));
+        return copy;
+      });
+      if ( data.length ) await actor.createEmbeddedDocuments("ActiveEffect", data);
+    } else {
+      for ( const st of onFail.statuses ?? [] ) {
+        await actor.toggleStatusEffect(st, { active: true });
+        names.push(statusName(st));
+      }
+    }
+  } catch ( err ) {
+    console.error(`${MODULE_ID} | couldn't apply ${attack.name}'s effect to ${targetDoc.name}`, err);
+  }
+  if ( names.length ) entry.conditions = [...new Set(names)];
+}
+
+/** A status id's display name ("stunned" -> "Stunned"). */
+function statusName(id) {
+  const label = CONFIG.statusEffects.find(s => s.id === id)?.name;
+  return label ? game.i18n.localize(label) : id;
 }
 
 /** Put a save's outcome on a log entry. */

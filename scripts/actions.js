@@ -6,6 +6,8 @@
  *                              damage on one creature, once per slot level it could use (upcasting), in the same
  *                              shape as an attack
  *  - listAreaFeatures(actor)   breath weapons and other area attacks that aren't spells (with uses or a recharge)
+ *  - listSaveFeatures(actor)   features that make one creature save (Intellect Devourer's Devour Intellect and Steal
+ *                              Body), with what a failure does and who they can be used on
  *  - listHeals(actor)          healing it can use as an action or bonus action (spells, potions, Second Wind)
  *  - readArea(activity)        an activity's area of effect (cone, sphere...) in feet, or null
  *  - saveFailChance(...)       the odds a creature fails a saving throw
@@ -540,6 +542,143 @@ export function listAreaFeatures(actor, { activation="action" }={}) {
 }
 
 /**
+ * How much a condition from a failed save is worth when scoring, in points of damage (roughly: how much it takes the
+ * target out of the fight until it ends). Conditions not listed count for nothing.
+ */
+const CONDITION_WORTH = { unconscious: 10, paralyzed: 10, petrified: 10, stunned: 8, incapacitated: 6, restrained: 3,
+  blinded: 3, charmed: 3, frightened: 2, poisoned: 2, grappled: 1, prone: 1 };
+
+/** dnd5e size keys by the word a stat block uses. */
+const SIZE_WORDS = { tiny: "tiny", small: "sm", medium: "med", large: "lg", huge: "huge", gargantuan: "grg" };
+
+/**
+ * Features (not spells) that make ONE creature save, used as an action: the Intellect Devourer's Devour Intellect
+ * (Int save, psychic damage, Stunned on a failure) and Steal Body (Int save, no damage; it takes over a helpless
+ * target). Same shape as a save spell from listSpells (with `save`, no `spell` and no `area`), plus:
+ *  - onFail {statuses, effectIds, worth, kills}  what a failure does: the conditions it gives (from the activity's
+ *    effects, else the "Failure:" text), worth (CONDITION_WORTH, for scoring), and kills: the text says the target is
+ *    possessed, has its brain consumed, dies or is killed (so a failure takes it out for good).
+ *  - requires {statuses, maxHp, sizes, types}  who it can be used on, read from the targeting text: "one Small or
+ *    Medium creature within 5 feet that has the Incapacitated condition, is a Humanoid or Beast, and has 10 Hit Points
+ *    or fewer". Null when the text sets no limits.
+ * Imported stat blocks (Plutonium) often leave the activity's range as "Self", so the reach comes from the text
+ * ("within 5 feet"), else 5 ft. Saves that reach further than 10 ft count as ranged.
+ * @param {Actor5e} actor
+ * @returns {AttackOption[]}
+ */
+export function listSaveFeatures(actor, { activation="action" }={}) {
+  const out = [];
+  const usedAs = activationTest(activation);
+  for ( const item of actor.items ) {
+    if ( item.type === "spell" ) continue;
+    const itemUses = item.system.uses;
+    if ( itemUses?.max && !(itemUses.value > 0) ) continue;
+    for ( const activity of item.system.activities ?? [] ) {
+      if ( activity.type !== "save" ) continue;
+      if ( !usedAs(activity) || (activity.canUse === false) ) continue;
+      if ( activity.uses?.max && !(activity.uses.value > 0) ) continue;
+      // Areas are listAreaFeatures' job.
+      if ( activity.target?.template?.type || aroundSelf(activity, item) ) continue;
+      if ( ["self", "willing", "ally"].includes(activity.target?.affects?.type) ) continue;
+      if ( Number(activity.target?.affects?.count) > 1 ) continue;
+      const save = {
+        ability: activity.save?.ability?.first?.() ?? [...(activity.save?.ability ?? [])][0] ?? "dex",
+        dc: Number(activity.save?.dc?.value) || 10,
+        onSave: activity.damage?.onSave === "half" ? "half" : "none"
+      };
+      if ( !CONFIG.DND5E.abilities[save.ability] ) continue;
+
+      const text = String(item.system.description?.value ?? "").replace(/&amp;/g, "&");
+      const plain = text.replace(/&Reference\[condition=(\w+)[^\]]*\]/gi, "$1").replace(/@\w+\[([^|\]]+)[^\]]*\]/g, "$1")
+        .replace(/\[\[[^\]]*\]\]/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+      const [targeting, failure=""] = plain.split(/\bFailure:/i);
+      const reachText = Number(targeting.match(/within (\d+) (?:feet|ft)/i)?.[1]) || 0;
+      const reach = ((activity.range?.units === "ft") && Number(activity.range?.value)) || reachText || 5;
+      const melee = reach <= 10;
+
+      // What a failure does.
+      const effectIds = [];
+      const statuses = new Set();
+      for ( const ref of activity.effects ?? [] ) {
+        if ( ref.onSave ) continue; // Applies on a success too: not something the failure adds.
+        const effect = item.effects.get(ref._id ?? ref.id);
+        if ( !effect ) continue;
+        effectIds.push(effect.id);
+        for ( const st of effect.statuses ?? [] ) statuses.add(st);
+      }
+      if ( !effectIds.length ) {
+        for ( const m of failure.matchAll(/\b(\w+) condition\b/gi) ) {
+          const id = m[1].toLowerCase();
+          if ( CONFIG.statusEffects.some(s => s.id === id) ) statuses.add(id);
+        }
+      }
+      const kills = /\b(possesses|consumes its brain|dies|is killed|killing it)\b/i.test(failure);
+      const worth = Math.max(0, ...[...statuses].map(st => CONDITION_WORTH[st] ?? 0));
+
+      // Who it can be used on.
+      const requires = {};
+      const needs = [...targeting.matchAll(/has the (\w+) condition/gi)].map(m => m[1].toLowerCase());
+      if ( needs.length ) requires.statuses = needs;
+      const maxHp = Number(targeting.match(/(\d+) Hit Points or fewer/i)?.[1]);
+      if ( maxHp ) requires.maxHp = maxHp;
+      const sizes = targeting.match(/one ((?:(?:tiny|small|medium|large|huge|gargantuan)(?:,? or |, )?)+) creature/i)?.[1];
+      if ( sizes ) requires.sizes = [...sizes.toLowerCase().matchAll(/tiny|small|medium|large|huge|gargantuan/g)].map(m => SIZE_WORDS[m[0]]);
+      const types = targeting.match(/is an? ([A-Za-z]+(?:,? or an? [A-Za-z]+|, an? [A-Za-z]+)*)/i)?.[1];
+      if ( types ) {
+        const known = [...types.toLowerCase().matchAll(/[a-z]+/g)].map(m => m[0]).filter(w => CONFIG.DND5E.creatureTypes[w]);
+        if ( known.length ) requires.types = known;
+      }
+
+      out.push({
+        key: `${item.id}.${activity.id}`,
+        itemId: item.id,
+        activityId: activity.id,
+        name: (!activity.name || (activity.name === item.name) || ["Save"].includes(activity.name))
+          ? item.name : `${item.name} (${activity.name})`,
+        type: melee ? "melee" : "ranged",
+        reach: melee ? reach : 0,
+        range: melee ? null : reach,
+        long: melee ? null : reach,
+        thrown: false,
+        toHit: null, autoHit: false, save, area: null, darts: 1, quantity: 1, needsAdvantage: false,
+        avgDamage: (activity.labels?.damage ?? []).reduce((sum, d) => sum + averageOf(d.formula), 0),
+        noDamage: !activity.damage?.parts?.length,
+        onFail: { statuses: [...statuses], effectIds, worth, kills },
+        requires: foundry.utils.isEmpty(requires) ? null : requires,
+        feature: { cost: itemUses?.max ? 2 : 0 }
+      });
+    }
+  }
+  return out;
+}
+
+/**
+ * Can a save feature be used on this creature at all (listSaveFeatures' `requires`)? A character at 0 HP counts as
+ * Incapacitated (it's unconscious). Characters without a creature type count as Humanoid.
+ * @param {object|null} requires
+ * @param {Actor5e} actor
+ * @param {{downed?: boolean}} [options]
+ * @returns {boolean}
+ */
+export function meetsRequirements(requires, actor, { downed=false }={}) {
+  if ( !requires ) return true;
+  if ( !actor ) return false;
+  const hp = Number(actor.system.attributes?.hp?.value) || 0;
+  if ( requires.maxHp && (hp > requires.maxHp) ) return false;
+  if ( requires.sizes && !requires.sizes.includes(actor.system.traits?.size) ) return false;
+  if ( requires.types ) {
+    const type = actor.system.details?.type?.value || (actor.type === "character" ? "humanoid" : null);
+    if ( !requires.types.includes(type) ) return false;
+  }
+  for ( const st of requires.statuses ?? [] ) {
+    // Unconscious, stunned, paralyzed and petrified all include Incapacitated.
+    const incap = ["incapacitated", "unconscious", "stunned", "paralyzed", "petrified"].some(s => actor.statuses?.has(s));
+    if ( (st === "incapacitated") ? !(incap || downed) : !actor.statuses?.has(st) ) return false;
+  }
+  return true;
+}
+
+/**
  * Does an activity get used as this kind of action? "action" also takes activities with no activation set.
  * @param {string} activation   "action" or "legendary".
  * @returns {(activity: Activity) => boolean}
@@ -836,6 +975,15 @@ export function readMultiattackText(html, items, attacks) {
   for ( const m of take(new RegExp(`also (?:make|makes) (\\d+) ${IDS}attacks?`, "g")) ) {
     const ids = idsIn(m[2]);
     if ( ids.length ) for ( const r of routines ) r.push(...repeat(Number(m[1]), () => slot(ids)));
+  }
+
+  // G. "makes 1 ⟦Claw⟧ attack and uses ⟦Devour Intellect⟧" -> the used feature is one more slot on every routine
+  //    (or a routine of its own if nothing else was read).
+  for ( const m of take(new RegExp(`(?:and |then )?uses ${IDS}`, "g")) ) {
+    const ids = idsIn(m[1]);
+    if ( !ids.length ) continue;
+    if ( routines.length ) for ( const r of routines ) r.push(slot(ids));
+    else routines.push([slot(ids)]);
   }
 
   return routines.filter(r => r.length && r.every(sl => sl.keys.length));
