@@ -252,7 +252,10 @@ export async function openTokenSettings(tokenDoc) {
       update[`flags.${MODULE_ID}.${FLAGS.SURRENDERED}`] = !!data.surrendered;
       update[`flags.${MODULE_ID}.${FLAGS.FLEE_AFTER}`] = Math.max(0, Math.floor(Number(data.fleeAfter) || 0));
     }
-    if ( brainBox && !isPlayerCharacter(doc.actor) ) {
+    // Brain and Personality describe one character, so with several tokens selected they only go to tokens of the
+    // same actor as the one whose robot was clicked (a pack of goblins from one stat block still shares them; Floon
+    // and Renaer selected alongside Nihiloor don't get the mind flayer's personality).
+    if ( brainBox && !isPlayerCharacter(doc.actor) && (doc.actorId === tokenDoc.actorId) ) {
       update[`flags.${MODULE_ID}.${BRAIN_FLAGS.BRAIN}`] = data.brain;
       update[`flags.${MODULE_ID}.${BRAIN_FLAGS.PERSONALITY}`] = String(data.personality ?? "").trim();
     }
@@ -266,7 +269,12 @@ export async function openTokenSettings(tokenDoc) {
     return update;
   });
   await tokenDoc.parent.updateEmbeddedDocuments("Token", updates);
-  if ( game.settings.get(MODULE_ID, "shareLinked") ) await shareWithLinkedTokens(targets, updates);
+  // Only the clicked character's settings travel to its prototype and other scenes: another named character who was
+  // merely selected keeps this change on this token alone.
+  if ( game.settings.get(MODULE_ID, "shareLinked") ) {
+    const same = targets.map((doc, i) => [doc, updates[i]]).filter(([doc]) => doc.actorId === tokenDoc.actorId);
+    await shareWithLinkedTokens(same.map(([doc]) => doc), same.map(([, u]) => u));
+  }
   if ( canvas.tokens.hud?.rendered ) canvas.tokens.hud.render(); // Refresh so the robot shows its new state.
 }
 
